@@ -29,10 +29,12 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     /// Dims the content of unfocused panes in a split.
-    var dimmed = false { didSet { if dimmed != oldValue { alphaValue = dimmed ? 0.5 : 1 } } }
+    var dimmed = false { didSet { if dimmed != oldValue { applyDim() } } }
     var isFocusedPane = false { didSet { if isFocusedPane != oldValue { resetBlink(); needsDisplay = true } } }
 
-    let inset = NSEdgeInsets(top: 4, left: 16, bottom: 8, right: 12)
+    /// Padding around the cell grid (Settings → Appearance → Padding).
+    var inset: NSEdgeInsets { look.insets }
+    private var look: TerminalAppearanceSettings { TerminalAppearance.shared.settings }
 
     private var fonts: TerminalFonts { .shared }
     private var buffer: TerminalBuffer? { paneID.map { model.buffer(for: $0) } }
@@ -58,6 +60,13 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     private var swallowKeyUp: UInt16?
     private var blinkTimer: Timer?
     private var resizeWork: DispatchWorkItem?
+
+    // Cursor motion (smooth movement and shader effects). Only set while animating; the
+    // display link runs only then, so an idle pane does no work.
+    private var cursorGlide: CursorGlide?
+    private var cursorEffect: CursorEffect?
+    private var lastCursorRect: CGRect?
+    private var animationLink: CADisplayLink?
 
     // Copy mode (CopyMode.swift): keys drive `copyMode` instead of the shell.
     private(set) var copyMode: CopyModeState?
@@ -85,10 +94,17 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         addSubview(copyBadge)
     }
 
-    @objc private func prefsChanged() { resetBlink(); needsDisplay = true }
+    @objc private func prefsChanged() {
+        rowCache.removeAll()
+        applyDim()
+        resetBlink()
+        needsDisplay = true
+    }
+
+    private func applyDim() { alphaValue = look.paneAlpha(dimmed: dimmed) }
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { blinkTimer?.invalidate() }
+    deinit { blinkTimer?.invalidate(); animationLink?.invalidate() }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -101,6 +117,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         if window == nil {
             if let p = paneID { model.unregister(self, pane: p) }
             blinkTimer?.invalidate(); blinkTimer = nil
+            stopCursorAnimation()
         } else {
             bindIfPossible()
             resetBlink()
@@ -116,6 +133,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
 
     @objc private func fontChanged() {
         rowCache.removeAll()
+        stopCursorAnimation()
         needsDisplay = true
         scheduleResize(immediate: true)
     }
@@ -150,6 +168,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             lastFind = nil; onFindChanged?(nil)
         }
         if copyMode != nil { copyScreenUpdated() }
+        defer { trackCursorMove() }
         guard let dirty else {
             rowCache.removeAll()
             clearSelection()
@@ -203,15 +222,13 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             }
             if let cm = copyMode {
                 if let r = cm.selectionColumns(row: buf.topRow + y, cols: buf.cols) {
-                    ctx.setFillColor(Theme.accent.withAlphaComponent(0.28).cgColor)
-                    ctx.fill(CGRect(x: inset.left + CGFloat(r.lowerBound) * cw, y: top, width: CGFloat(r.count) * cw, height: ch))
+                    fillSelection(ctx, CGRect(x: inset.left + CGFloat(r.lowerBound) * cw, y: top, width: CGFloat(r.count) * cw, height: ch))
                 }
             } else if let sel, y >= sel.0.y, y <= sel.1.y {
                 let c0 = y == sel.0.y ? sel.0.x : 0
                 let c1 = y == sel.1.y ? sel.1.x : buf.cols
                 if c1 > c0 {
-                    ctx.setFillColor(Theme.accent.withAlphaComponent(0.28).cgColor)
-                    ctx.fill(CGRect(x: inset.left + CGFloat(c0) * cw, y: top, width: CGFloat(c1 - c0) * cw, height: ch))
+                    fillSelection(ctx, CGRect(x: inset.left + CGFloat(c0) * cw, y: top, width: CGFloat(c1 - c0) * cw, height: ch))
                 }
             }
             let segs = buf.find?.matches.filter { $0.y == y } ?? []
@@ -233,7 +250,22 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
                 }
             }
         }
-        if copyMode != nil { drawCopyCursor(ctx: ctx, buf: buf) } else { drawCursor(ctx: ctx, buf: buf) }
+        if copyMode != nil { drawCopyCursor(ctx: ctx, buf: buf) } else {
+            drawCursorEffect(ctx: ctx)
+            drawCursor(ctx: ctx, buf: buf)
+        }
+    }
+
+    /// Selection highlight, with rounded corners when Settings asks for them.
+    private func fillSelection(_ ctx: CGContext, _ rect: CGRect) {
+        ctx.setFillColor(Theme.accent.withAlphaComponent(0.28).cgColor)
+        let r = look.selectionCornerRadius(cellHeight: fonts.cellHeight)
+        if r > 0 {
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+            ctx.fillPath()
+        } else {
+            ctx.fill(rect)
+        }
     }
 
     /// Copy mode's own cursor: an accent block outline, distinct from the shell's cursor.
@@ -277,14 +309,23 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         ctx.restoreGState()
     }
 
+    /// Where the shell cursor rests now and its resolved shape, or nil when it isn't drawn.
+    private func cursorTarget(_ buf: TerminalBuffer) -> (rect: CGRect, shape: CursorShape)? {
+        let c = buf.cursor
+        guard copyMode == nil, buf.hasContent, c.visible, buf.scrollOffset == 0, c.y >= 0, c.y < buf.rows else { return nil }
+        let cw = fonts.cellWidth
+        let cell = CGRect(x: inset.left + CGFloat(c.x) * cw, y: inset.top + CGFloat(c.y) * fonts.cellHeight,
+                          width: CGFloat(max(1, buf.cell(c.x, c.y)?.2 ?? 1)) * cw, height: fonts.cellHeight)
+        let shape = look.cursorShape(program: c.style)
+        return (CursorGeometry.rect(shape: shape, cell: cell, thickness: look.thickness), shape)
+    }
+
     private func drawCursor(ctx: CGContext, buf: TerminalBuffer) {
         let c = buf.cursor
-        let showMarked = markedText.length > 0
-        guard (c.visible || showMarked), buf.scrollOffset == 0, c.y >= 0, c.y < buf.rows else { return }
-        let cw = fonts.cellWidth, ch = fonts.cellHeight
-        let x = inset.left + CGFloat(c.x) * cw
-        let top = inset.top + CGFloat(c.y) * ch
-        if showMarked {
+        if markedText.length > 0 {
+            guard buf.scrollOffset == 0, c.y >= 0, c.y < buf.rows else { return }
+            let x = inset.left + CGFloat(c.x) * fonts.cellWidth
+            let top = inset.top + CGFloat(c.y) * fonts.cellHeight
             let attr = NSMutableAttributedString(attributedString: markedText)
             attr.addAttributes([.font: fonts.regular, .foregroundColor: NSColor(cgColor: buf.fg) ?? .white,
                                 .underlineStyle: NSUnderlineStyle.single.rawValue],
@@ -292,33 +333,108 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             let line = CTLineCreateWithAttributedString(attr)
             let w = CTLineGetTypographicBounds(line, nil, nil, nil)
             ctx.setFillColor(buf.bg)
-            ctx.fill(CGRect(x: x, y: top, width: CGFloat(w) + 2, height: ch))
+            ctx.fill(CGRect(x: x, y: top, width: CGFloat(w) + 2, height: fonts.cellHeight))
             drawLine(line, ctx: ctx, x: x, baseline: top + fonts.ascent)
             return
         }
-        if c.blink && TerminalPrefs.cursorBlink && isFocusedPane && !blinkOn { return }
-        ctx.setFillColor(buf.cursorColor)
-        let cellW = CGFloat(buf.cell(c.x, c.y)?.2 ?? 1) * cw
-        switch c.style {
-        case "bar":
-            ctx.fill(CGRect(x: x, y: top + 1, width: 2, height: ch - 2))
-        case "underline":
-            ctx.fill(CGRect(x: x, y: top + ch - 2, width: cellW, height: 2))
-        default:
-            let rect = CGRect(x: x, y: top, width: cellW, height: ch)
-            if isFocusedPane && window?.isKeyWindow == true {
-                ctx.fill(rect)
-                if let (g, s, _) = buf.cell(c.x, c.y), g != " " {
-                    let st = model.style(s)
-                    let line = makeLine(g, style: st, color: buf.bg, kern: 0)
-                    drawLine(line, ctx: ctx, x: x, baseline: top + fonts.ascent)
-                }
-            } else {
-                ctx.setStrokeColor(buf.cursorColor)
-                ctx.setLineWidth(1)
-                ctx.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
-            }
+        guard let (target, shape) = cursorTarget(buf) else { return }
+        if look.cursorBlinks(programBlink: c.blink) && isFocusedPane && !blinkOn { return }
+        var rect = target
+        if let g = cursorGlide, g.to == target { rect = g.rect(at: CACurrentMediaTime()) }
+        let radius = CursorGeometry.cornerRadius(shape: shape, rect: rect, rounded: look.cursorRounded)
+        let active = isFocusedPane && window?.isKeyWindow == true
+        if shape == .block && !active {
+            let r = rect.insetBy(dx: 0.5, dy: 0.5)
+            ctx.setStrokeColor(buf.cursorColor)
+            ctx.setLineWidth(1)
+            ctx.addPath(CGPath(roundedRect: r, cornerWidth: min(radius, r.width / 2), cornerHeight: min(radius, r.height / 2), transform: nil))
+            ctx.strokePath()
+            return
         }
+        ctx.setFillColor(buf.cursorColor)
+        if radius > 0 {
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        } else {
+            ctx.fill(rect)
+        }
+        // A resting block shows the character under it in the background colour.
+        if shape == .block, rect == target, let (g, s, _) = buf.cell(c.x, c.y), g != " " {
+            let line = makeLine(g, style: model.style(s), color: buf.bg, kern: 0)
+            drawLine(line, ctx: ctx, x: target.minX, baseline: target.minY + fonts.ascent)
+        }
+    }
+
+    /// The Trail / Glow cursor shader, while one is running.
+    private func drawCursorEffect(ctx: CGContext) {
+        guard let e = cursorEffect, let f = e.frame(at: CACurrentMediaTime()), f.alpha > 0 else { return }
+        let accent = Theme.accent
+        switch f.shape {
+        case let .trail(tail, head):
+            ctx.addPath(CursorEffect.hull(tail, head))
+            ctx.setFillColor(accent.withAlphaComponent(f.alpha).cgColor)
+            ctx.fillPath()
+        case let .glow(rect, radius):
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: radius, color: accent.withAlphaComponent(f.alpha).cgColor)
+            ctx.setFillColor(accent.withAlphaComponent(f.alpha * 0.4).cgColor)
+            let r = rect.insetBy(dx: -2, dy: -2)
+            ctx.addPath(CGPath(roundedRect: r, cornerWidth: 3, cornerHeight: 3, transform: nil))
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+    }
+
+    // MARK: cursor motion
+
+    /// Starts a glide and/or shader effect when the focused pane's cursor moved.
+    private func trackCursorMove() {
+        guard let buf = buffer, let target = cursorTarget(buf)?.rect else { lastCursorRect = nil; return }
+        let old = lastCursorRect
+        lastCursorRect = target
+        guard let old, old != target, isFocusedPane, window != nil else { return }
+        let now = CACurrentMediaTime()
+        if look.cursorGlides {
+            let g = cursorGlide?.retargeted(to: target, at: now) ?? CursorGlide(from: old, to: target, start: now)
+            setNeedsDisplay(g.from.union(g.to).insetBy(dx: -1, dy: -1))
+            cursorGlide = g
+        }
+        if old.origin != target.origin, let e = CursorEffect.start(look.cursorShader, from: old, to: target, at: now) {
+            if let prev = cursorEffect { setNeedsDisplay(prev.bounds) }
+            cursorEffect = e
+        }
+        if cursorGlide != nil || cursorEffect != nil { startCursorAnimation() }
+    }
+
+    private func startCursorAnimation() {
+        guard animationLink == nil else { return }
+        let link = displayLink(target: self, selector: #selector(cursorAnimationTick(_:)))
+        link.add(to: .main, forMode: .common)
+        animationLink = link
+    }
+
+    @objc private func cursorAnimationTick(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        var dirty = CGRect.null
+        if let g = cursorGlide {
+            dirty = dirty.union(g.from.union(g.to).insetBy(dx: -1, dy: -1))
+            if g.isFinished(at: now) { cursorGlide = nil }
+        }
+        if let e = cursorEffect {
+            dirty = dirty.union(e.bounds)
+            if e.isFinished(at: now) { cursorEffect = nil }
+        }
+        if !dirty.isNull { setNeedsDisplay(dirty) }
+        if cursorGlide == nil && cursorEffect == nil { stopCursorAnimation() }
+    }
+
+    private func stopCursorAnimation() {
+        animationLink?.invalidate()
+        animationLink = nil
+        if let g = cursorGlide { setNeedsDisplay(g.from.union(g.to).insetBy(dx: -1, dy: -1)) }
+        if let e = cursorEffect { setNeedsDisplay(e.bounds) }
+        cursorGlide = nil
+        cursorEffect = nil
     }
 
     private func makeLine(_ s: String, style st: ResolvedStyle, color: CGColor, kern: CGFloat) -> CTLine {
@@ -327,6 +443,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
         ]
         if kern != 0 { attrs[NSAttributedString.Key(kCTKernAttributeName as String)] = kern }
+        if !look.ligatures { attrs[NSAttributedString.Key(kCTLigatureAttributeName as String)] = Ligatures.attribute(false) }
         return CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: attrs))
     }
 
@@ -342,6 +459,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             let w = CGFloat(run.cells) * cw
             if let bg = st.bg, bg != buf.bg { r.bgs.append((x0, w, bg)) }
             var fg = st.fg ?? buf.fg
+            if let mc = look.effectiveMinimumContrast { fg = Contrast.adjusted(fg: fg, bg: st.bg ?? buf.bg, minimum: mc) }
             if st.dim { fg = fg.copy(alpha: 0.5) ?? fg }
             if !run.isBlank {
                 if run.isASCII && run.width == 1 {
@@ -369,9 +487,9 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         blinkOn = true
         blinkTimer?.invalidate()
         blinkTimer = nil
-        guard isFocusedPane, window != nil, TerminalPrefs.cursorBlink else { return }
-        blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
-            guard let self, let b = self.buffer, b.cursor.blink, b.cursor.visible else { return }
+        guard isFocusedPane, window != nil, let interval = look.blinkSpeed.interval else { return }
+        blinkTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            guard let self, let b = self.buffer, b.cursor.visible, self.look.cursorBlinks(programBlink: b.cursor.blink) else { return }
             self.blinkOn.toggle()
             self.setNeedsDisplay(self.rowRect(b.cursor.y))
         }

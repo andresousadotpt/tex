@@ -113,11 +113,6 @@ enum TerminalPrefs {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "optionKey"); post() }
     }
 
-    static var cursorBlink: Bool {
-        get { UserDefaults.standard.object(forKey: "cursorBlink") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "cursorBlink"); post() }
-    }
-
     /// Whether ⌥ acts as Meta for this event (left/right from the device-dependent flag bits).
     static func optionIsMeta(_ e: NSEvent) -> Bool {
         guard e.modifierFlags.contains(.option) else { return false }
@@ -164,6 +159,12 @@ final class TerminalFonts {
         NotificationCenter.default.post(name: TerminalFonts.changed, object: nil)
     }
 
+    /// Rebuilds the fonts after a typography or padding setting changed (`TerminalAppearance`).
+    func reload() {
+        rebuild()
+        NotificationCenter.default.post(name: TerminalFonts.changed, object: nil)
+    }
+
     func setFamily(_ f: String) {
         family = f
         UserDefaults.standard.set(f, forKey: "terminalFontFamily")
@@ -183,11 +184,25 @@ final class TerminalFonts {
 
     private func rebuild() {
         let fm = NSFontManager.shared
-        if !family.isEmpty, let base = fm.font(withFamily: family, traits: [], weight: 5, size: size) {
+        let look = TerminalAppearance.shared.settings
+        let weight = look.fontWeight
+        let w = weight.managerWeight, bw = weight.boldManagerWeight
+        if !family.isEmpty, let base = fm.font(withFamily: family, traits: [], weight: w, size: size) {
             regular = base
-            bold = fm.font(withFamily: family, traits: .boldFontMask, weight: 9, size: size) ?? base
-            italic = fm.font(withFamily: family, traits: .italicFontMask, weight: 5, size: size) ?? base
-            boldItalic = fm.font(withFamily: family, traits: [.boldFontMask, .italicFontMask], weight: 9, size: size) ?? bold
+            bold = fm.font(withFamily: family, traits: .boldFontMask, weight: bw, size: size) ?? base
+            italic = fm.font(withFamily: family, traits: .italicFontMask, weight: w, size: size) ?? base
+            boldItalic = fm.font(withFamily: family, traits: [.boldFontMask, .italicFontMask], weight: bw, size: size) ?? bold
+        } else if weight != .regular {
+            let base = fm.font(withFamily: "JetBrains Mono", traits: [], weight: w, size: size)
+                ?? NSFont.monospacedSystemFont(ofSize: size, weight: weight.nsWeight)
+            let fam = base.familyName ?? "JetBrains Mono"
+            regular = base
+            bold = fm.font(withFamily: fam, traits: .boldFontMask, weight: bw, size: size)
+                ?? fm.convert(base, toHaveTrait: .boldFontMask)
+            italic = fm.font(withFamily: fam, traits: .italicFontMask, weight: w, size: size)
+                ?? fm.convert(base, toHaveTrait: .italicFontMask)
+            boldItalic = fm.font(withFamily: fam, traits: [.boldFontMask, .italicFontMask], weight: bw, size: size)
+                ?? fm.convert(bold, toHaveTrait: .italicFontMask)
         } else {
             let base = NSFont(name: "JetBrainsMono-Regular", size: size)
                 ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
@@ -197,6 +212,12 @@ final class TerminalFonts {
             boldItalic = NSFont(name: "JetBrainsMono-BoldItalic", size: size)
                 ?? fm.convert(bold, toHaveTrait: .italicFontMask)
         }
+        if !look.ligatures {
+            regular = Ligatures.apply(false, to: regular)
+            bold = Ligatures.apply(false, to: bold)
+            italic = Ligatures.apply(false, to: italic)
+            boldItalic = Ligatures.apply(false, to: boldItalic)
+        }
         let base = regular
         let ct = base as CTFont
         var glyph = CGGlyph(0)
@@ -205,10 +226,11 @@ final class TerminalFonts {
         var adv = CGSize.zero
         CTFontGetAdvancesForGlyphs(ct, .horizontal, &glyph, &adv, 1)
         advance = adv.width
-        cellWidth = max(1, adv.width.rounded())
-        let a = CTFontGetAscent(ct), d = CTFontGetDescent(ct), l = CTFontGetLeading(ct)
-        cellHeight = ceil(a + d + max(l, size * 0.1))
-        ascent = a + (cellHeight - (a + d)) / 2
+        cellWidth = look.cellWidth(advance: adv.width)
+        let m = look.cellMetrics(ascent: CTFontGetAscent(ct), descent: CTFontGetDescent(ct),
+                                 leading: CTFontGetLeading(ct), size: size)
+        cellHeight = m.height
+        ascent = m.ascent
     }
 
     func font(bold b: Bool, italic i: Bool) -> NSFont {

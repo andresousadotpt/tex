@@ -281,8 +281,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
     var newPaneSize: (Int, Int) {
         if let f = ui.focusedPaneID, let c = cardView(f) { return c.terminal.attachSize }
         let fonts = TerminalFonts.shared
-        let w = mainArea.bounds.width - 2 * Theme.cardMargin - 28
-        let h = mainArea.bounds.height - 2 * Theme.cardMargin - Theme.cardHeader - 8
+        let pad = TerminalAppearance.shared.settings.insets
+        let w = mainArea.bounds.width - 2 * Theme.cardMargin - pad.left - pad.right
+        let h = mainArea.bounds.height - 2 * Theme.cardMargin - Theme.cardHeader - pad.top - pad.bottom
         return (max(20, Int(w / fonts.cellWidth)), max(5, Int(h / fonts.cellHeight)))
     }
 

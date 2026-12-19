@@ -67,9 +67,12 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var keywords: [String] {
         switch self {
         case .texd: return ["daemon", "server", "socket", "log", "stop", "restart", "pid", "engine", "panes"]
-        case .appearance: return ["theme", "colors", "colours", "rex", "glass", "classic", "interface style", "translucent", "blur"]
-        case .general: return ["menu bar", "status", "full disk access", "privacy", "permissions", "files", "folders"]
-        case .terminal: return ["font", "size", "cursor", "blink", "option", "meta", "alt", "keyboard", "text editing", "word"]
+        case .appearance: return ["theme", "colors", "colours", "rex", "glass", "classic", "interface style", "translucent", "blur",
+                                  "contrast", "selection", "corners", "padding", "dim", "unfocused", "opacity"]
+        case .general: return ["menu bar", "status", "updates", "check for updates", "sparkle", "version", "full disk access", "privacy", "permissions", "files", "folders"]
+        case .terminal: return ["font", "size", "weight", "spacing", "line height", "ligatures", "cursor", "blink", "bar",
+                                "underline", "block", "thickness", "smooth", "shader", "trail", "glow", "option", "meta", "alt",
+                                "keyboard", "text editing", "word"]
         case .shortcuts: return ["keys", "keyboard", "bindings", "hotkeys"] + ShortcutStore.shared.actions.map(\.title)
         }
     }
@@ -386,12 +389,17 @@ private struct Segmented<T: Hashable>: View {
     let options: [T]
     let label: (T) -> String
     @Binding var selection: T
+    /// Optional small glyph before each label.
+    var icon: ((T, Bool) -> AnyView)? = nil
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.self) { o in
                 Button { selection = o } label: {
-                    Text(label(o))
+                    HStack(spacing: 5) {
+                        if let icon { icon(o, o == selection) }
+                        Text(label(o))
+                    }
                         .font(.system(size: 11.5))
                         .foregroundStyle(o == selection ? Color.texBright : Color.texSecondary)
                         .padding(.horizontal, 10).frame(height: 20)
@@ -403,6 +411,54 @@ private struct Segmented<T: Hashable>: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.texField))
     }
+}
+
+/// Slider with step tick marks and a value readout, for a SettingsRow.
+private struct ValueSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let readout: (Double) -> String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Slider(value: $value, in: range, step: step)
+                .tint(Color.texAccent)
+                .controlSize(.small)
+                .frame(width: 150)
+            Text(readout(value))
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(Color.texPrimary)
+                .frame(width: 42, alignment: .trailing)
+        }
+    }
+}
+
+/// Pop-up menu picker in the settings style.
+private struct MenuPicker<T: Hashable & Identifiable>: View {
+    let options: [T]
+    let label: (T) -> String
+    @Binding var selection: T
+    var width: CGFloat = 130
+
+    var body: some View {
+        Picker("", selection: $selection) {
+            ForEach(options) { Text(label($0)).tag($0) }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .frame(width: width)
+    }
+}
+
+/// Binding to one terminal appearance setting; writes go through `TerminalAppearance.update`.
+private func look<V>(_ kp: WritableKeyPath<TerminalAppearanceSettings, V>) -> Binding<V> {
+    Binding(get: { TerminalAppearance.shared.settings[keyPath: kp] },
+            set: { v in TerminalAppearance.shared.update { $0[keyPath: kp] = v } })
+}
+
+private func px(_ v: Double) -> String {
+    v == v.rounded() ? "\(Int(v))px" : String(format: "%.1fpx", v)
 }
 
 // MARK: - texd
@@ -565,6 +621,52 @@ private struct AppearancePage: View {
                 }
             }
             Footnote("Glass lets the desktop show through, blurred, behind translucent panes.")
+            TerminalLookSections().padding(.top, 10)
+        }
+    }
+}
+
+/// Appearance › Text, Layout and Panes: how terminals are drawn (all app-side).
+private struct TerminalLookSections: View {
+    var body: some View {
+        let s = TerminalAppearance.shared.settings
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Text")
+            SettingsGroup {
+                SettingsRow(title: "Improve text contrast",
+                            subtitle: "Lightens or darkens text that is hard to read on its background.") {
+                    Toggle("", isOn: look(\.improveContrast)).toggleStyle(TexToggleStyle())
+                }
+                SettingsRow(title: "Minimum contrast") {
+                    ValueSlider(value: look(\.minimumContrast), range: TerminalAppearanceSettings.minimumContrastRange,
+                                step: 0.5) { String(format: "%.1f", $0) }
+                        .disabled(!s.improveContrast).opacity(s.improveContrast ? 1 : 0.5)
+                }
+                SettingsRow(title: "Rounded selection corners") {
+                    Toggle("", isOn: look(\.selectionRounded)).toggleStyle(TexToggleStyle())
+                }
+            }
+            SectionTitle("Padding").padding(.top, 6)
+            SettingsGroup {
+                SettingsRow(title: "Horizontal") {
+                    ValueSlider(value: look(\.paddingX), range: TerminalAppearanceSettings.paddingXRange, step: 1, readout: px)
+                }
+                SettingsRow(title: "Vertical") {
+                    ValueSlider(value: look(\.paddingY), range: TerminalAppearanceSettings.paddingYRange, step: 1, readout: px)
+                }
+            }
+            SectionTitle("Panes").padding(.top, 6)
+            SettingsGroup {
+                SettingsRow(title: "Dim unfocused panes",
+                            subtitle: "Fades every pane but the focused one when a session shows more than one.") {
+                    Toggle("", isOn: look(\.dimUnfocused)).toggleStyle(TexToggleStyle())
+                }
+                SettingsRow(title: "Unfocused opacity") {
+                    ValueSlider(value: look(\.fadedPaneOpacity), range: TerminalAppearanceSettings.fadedOpacityRange,
+                                step: 0.05) { "\(Int(($0 * 100).rounded()))%" }
+                        .disabled(!s.dimUnfocused).opacity(s.dimUnfocused ? 1 : 0.5)
+                }
+            }
         }
     }
 }
@@ -772,7 +874,6 @@ private struct FullDiskAccessRow: View {
 private struct TerminalPage: View {
     @State private var fontSize = Double(TerminalFonts.shared.size)
     @State private var family = TerminalFonts.shared.family
-    @State private var blink = TerminalPrefs.cursorBlink
     @State private var textEditing = ShortcutStore.textEditingEnabled
     @State private var optionKey = TerminalPrefs.optionKey
     @State private var families: [String] = []
@@ -799,10 +900,10 @@ private struct TerminalPage: View {
                     }
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.texControl))
                 }
-                SettingsRow(title: "Blinking cursor") {
-                    Toggle("", isOn: $blink).toggleStyle(TexToggleStyle())
-                }
+                TypographyRows()
             }
+            SectionTitle("Cursor").padding(.top, 6)
+            CursorGroup()
             SectionTitle("Keyboard").padding(.top, 6)
             SettingsGroup {
                 SettingsRow(title: "macOS text editing",
@@ -819,7 +920,6 @@ private struct TerminalPage: View {
         .onAppear { if families.isEmpty { families = TerminalFonts.monospacedFamilies() } }
         .onChange(of: fontSize) { TerminalFonts.shared.setSize(CGFloat(fontSize)) }
         .onChange(of: family) { TerminalFonts.shared.setFamily(family) }
-        .onChange(of: blink) { TerminalPrefs.cursorBlink = blink }
         .onChange(of: textEditing) { ShortcutStore.textEditingEnabled = textEditing }
         .onChange(of: optionKey) { TerminalPrefs.optionKey = optionKey }
         .onReceive(NotificationCenter.default.publisher(for: TerminalFonts.changed)) { _ in
@@ -832,6 +932,112 @@ private struct TerminalPage: View {
             Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.texRow)
                 .frame(width: 23, height: 22).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+/// Terminal › Font: weight, character spacing, line height, ligatures.
+private struct TypographyRows: View {
+    var body: some View {
+        SettingsRow(title: "Weight") {
+            MenuPicker(options: TerminalFontWeight.allCases, label: { $0.label }, selection: look(\.fontWeight))
+        }
+        SettingsRow(title: "Character spacing") {
+            ValueSlider(value: look(\.characterSpacing), range: TerminalAppearanceSettings.characterSpacingRange,
+                        step: 0.5, readout: px)
+        }
+        SettingsRow(title: "Line height") {
+            ValueSlider(value: look(\.lineHeight), range: TerminalAppearanceSettings.lineHeightRange,
+                        step: 0.05) { String(format: "%.2f×", $0) }
+        }
+        SettingsRow(title: "Ligatures", subtitle: "Joins sequences such as -> and != into one glyph when the font has them.") {
+            Toggle("", isOn: look(\.ligatures)).toggleStyle(TexToggleStyle())
+        }
+    }
+}
+
+/// Terminal › Cursor, following Rex's cursor settings.
+private struct CursorGroup: View {
+    var body: some View {
+        let s = TerminalAppearance.shared.settings
+        let barLike = s.cursorStyle != .block || !s.cursorStyleForced
+        SettingsGroup {
+            SettingsRow(title: "Cursor") { CursorPreview(settings: s) }
+            SettingsRow(title: "Cursor style") {
+                Segmented(options: CursorShape.allCases, label: { $0.label }, selection: look(\.cursorStyle),
+                          icon: { shape, on in AnyView(CursorGlyph(shape: shape, selected: on)) })
+            }
+            SettingsRow(title: "Blink speed") {
+                MenuPicker(options: CursorBlinkSpeed.allCases, label: { $0.label }, selection: look(\.blinkSpeed))
+            }
+            SettingsRow(title: "Adjust thickness", subtitle: "For the Bar and Underline styles.") {
+                ValueSlider(value: look(\.cursorThickness), range: TerminalAppearanceSettings.thicknessRange,
+                            step: 0.5, readout: px)
+                    .disabled(!barLike).opacity(barLike ? 1 : 0.5)
+            }
+            SettingsRow(title: "Rounded corners") {
+                Toggle("", isOn: look(\.cursorRounded)).toggleStyle(TexToggleStyle())
+            }
+            SettingsRow(title: "Smooth movement", subtitle: "The cursor glides between cells instead of jumping.") {
+                Toggle("", isOn: look(\.cursorGlides)).toggleStyle(TexToggleStyle())
+            }
+            SettingsRow(title: "Force style", subtitle: "Ignore program requests to change cursor shape.") {
+                Toggle("", isOn: look(\.cursorStyleForced)).toggleStyle(TexToggleStyle())
+            }
+            SettingsRow(title: "Cursor shader", subtitle: "A short effect each time the cursor moves.") {
+                MenuPicker(options: CursorShader.allCases, label: { $0.label }, selection: look(\.cursorShader))
+            }
+        }
+    }
+}
+
+/// Small picture of a cursor shape for the style control.
+private struct CursorGlyph: View {
+    let shape: CursorShape
+    let selected: Bool
+    var body: some View {
+        Canvas { ctx, size in
+            let cell = CGRect(origin: .zero, size: size)
+            let r = CursorGeometry.rect(shape: shape, cell: cell, thickness: 1.5)
+            ctx.fill(Path(r), with: .color(selected ? Color.texAccent : Color.texSecondary))
+        }
+        .frame(width: 7, height: 11)
+    }
+}
+
+/// `~/tex $ ▏` in the terminal font and theme colours, with the cursor as configured (blinking too).
+private struct CursorPreview: View {
+    let settings: TerminalAppearanceSettings
+
+    var body: some View {
+        if let iv = settings.blinkSpeed.interval {
+            TimelineView(.periodic(from: .now, by: iv)) { t in
+                line(cursorOn: Int(t.date.timeIntervalSinceReferenceDate / iv) % 2 == 0)
+            }
+        } else {
+            line(cursorOn: true)
+        }
+    }
+
+    private func line(cursorOn: Bool) -> some View {
+        let theme = Appearance.shared.theme
+        let fonts = TerminalFonts.shared
+        let fg = Color(NSColor(hex: theme.termFg) ?? Theme.textRow)
+        let cursor = Color(NSColor(hex: theme.termCursor) ?? Theme.accent)
+        let s = settings
+        return HStack(spacing: 0) {
+            Text("~/tex $ ").font(Font(fonts.regular as CTFont)).foregroundStyle(fg)
+            Canvas { ctx, size in
+                guard cursorOn else { return }
+                let r = CursorGeometry.rect(shape: s.cursorStyle, cell: CGRect(origin: .zero, size: size), thickness: s.thickness)
+                let radius = CursorGeometry.cornerRadius(shape: s.cursorStyle, rect: r, rounded: s.cursorRounded)
+                ctx.fill(Path(roundedRect: r, cornerRadius: radius), with: .color(cursor))
+            }
+            .frame(width: fonts.cellWidth, height: fonts.cellHeight)
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 200, height: 30, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor(hex: theme.termBg) ?? Theme.cardBG)))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.texBorder))
     }
 }
 

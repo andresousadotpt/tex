@@ -247,4 +247,30 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(SidebarFilter.apply("nomatch", to: ss).isEmpty)
         XCTAssertEqual(SidebarFilter.apply("x go", to: ss).first?.panes.map(\.id), ["p2"], "cwd and title both count")
     }
+
+    // MARK: sidebar activity dot
+
+    func testActivityDotIgnoresOutputFromWhilePaneWasOnScreen() throws {
+        let model = AppModel()
+        model.sessions = try sessions([["id": "s1", "name": "x", "clients": 1, "panes": [
+            pane("p1", session: "s1", last: "2026-01-01T00:00:05Z"),
+        ]]])
+        let p = try XCTUnwrap(model.pane("p1"))
+        model.now = try XCTUnwrap(Fmt.date("2026-01-01T00:00:08Z"))
+        XCTAssertTrue(model.recentlyActive(p), "output 3 s ago from a pane never shown")
+
+        model.setOnScreen(["p1"])
+        XCTAssertFalse(model.recentlyActive(p), "on screen: no dot")
+        model.setOnScreen([])
+        XCTAssertNotNil(model.leftScreen["p1"])
+
+        // Redraw on switching: output just before or right after the pane left the screen.
+        model.leftScreen["p1"] = try XCTUnwrap(Fmt.date("2026-01-01T00:00:04.5Z"))
+        XCTAssertFalse(model.recentlyActive(p), "redraw within the grace period")
+        // Real output well after the pane left.
+        model.leftScreen["p1"] = try XCTUnwrap(Fmt.date("2026-01-01T00:00:02Z"))
+        XCTAssertTrue(model.recentlyActive(p))
+        model.now = try XCTUnwrap(Fmt.date("2026-01-01T00:00:20Z"))
+        XCTAssertFalse(model.recentlyActive(p), "older than 10 s")
+    }
 }

@@ -390,10 +390,8 @@ func (s *Server) Restore() error {
 		}
 		s.sessions = append(s.sessions, ss)
 	}
+	// Panes keep their saved order, which the user may have changed (move_panes).
 	sort.SliceStable(s.sessions, func(i, j int) bool { return s.sessions[i].CreatedAt.Before(s.sessions[j].CreatedAt) })
-	for _, ss := range s.sessions {
-		sort.SliceStable(ss.Panes, func(i, j int) bool { return ss.Panes[i].CreatedAt.Before(ss.Panes[j].CreatedAt) })
-	}
 	log.Printf("restored %d sessions, %d panes, %d agents", len(s.sessions), nPanes, nAgents)
 	s.changed()
 	return nil

@@ -73,4 +73,58 @@ final class PaneGroupsTests: XCTestCase {
         pb.clearContents()
         XCTAssertEqual(PasteContent.of(pb), .none)
     }
+
+    // MARK: tab order (move_panes)
+
+    func testReorderedMatchesTheDaemon() {
+        let ids = ["a", "b", "c", "d"]
+        XCTAssertEqual(PaneGroups.reordered(ids, id: { $0 }, moving: ["d"], before: "a"), ["d", "a", "b", "c"])
+        XCTAssertEqual(PaneGroups.reordered(ids, id: { $0 }, moving: ["a"], before: nil), ["b", "c", "d", "a"])
+        XCTAssertEqual(PaneGroups.reordered(ids, id: { $0 }, moving: ["c", "b"], before: "a"), ["c", "b", "a", "d"])
+        XCTAssertEqual(PaneGroups.reordered(ids, id: { $0 }, moving: ["a"], before: "zz"), ["b", "c", "d", "a"])
+    }
+
+    func testMoveRequestForLoneTabs() {
+        let order = ["a", "b", "c"]
+        XCTAssertEqual(PaneGroups.moveRequest(tab: ["c"], before: ["a"], sessionOrder: order)?.before, "a")
+        let end = PaneGroups.moveRequest(tab: ["a"], before: nil, sessionOrder: order)
+        XCTAssertEqual(end?.ids, ["a"])
+        XCTAssertNil(end?.before)
+        // Dropping a tab onto itself or just after itself changes nothing.
+        XCTAssertNil(PaneGroups.moveRequest(tab: ["b"], before: ["b"], sessionOrder: order))
+        XCTAssertNil(PaneGroups.moveRequest(tab: ["b"], before: ["c"], sessionOrder: order))
+        XCTAssertNil(PaneGroups.moveRequest(tab: ["c"], before: nil, sessionOrder: order))
+    }
+
+    func testMoveRequestForSplitTabs() {
+        // Session order a b c d; split tab {c, a} (layout order c, a) sits at a's place.
+        let order = ["a", "b", "c", "d"]
+        let rows = PaneGroups.rows(order.map(pane), groups: [["c", "a"]]).map { $0.panes.map(\.id) }
+        XCTAssertEqual(rows, [["c", "a"], ["b"], ["d"]])
+        // Moving the split to the end moves both panes, in layout order.
+        let r = PaneGroups.moveRequest(tab: ["c", "a"], before: nil, sessionOrder: order)
+        XCTAssertEqual(r?.ids, ["c", "a"])
+        XCTAssertNil(r?.before)
+        // A tab dropped in front of the split goes before its first pane in session order.
+        XCTAssertEqual(PaneGroups.moveRequest(tab: ["d"], before: ["c", "a"], sessionOrder: order)?.before, "a")
+        let after = PaneGroups.reordered(order, id: { $0 }, moving: ["d"], before: "a")
+        XCTAssertEqual(PaneGroups.rows(after.map(pane), groups: [["c", "a"]]).map { $0.panes.map(\.id) },
+                       [["d"], ["c", "a"], ["b"]])
+    }
+
+    func testNeighbourTarget() {
+        let tabs = [["a"], ["b"], ["c"]]
+        XCTAssertNil(PaneGroups.neighbourTarget(tabs, index: 0, by: -1))
+        XCTAssertEqual(PaneGroups.neighbourTarget(tabs, index: 1, by: -1), .some(["a"]))
+        XCTAssertEqual(PaneGroups.neighbourTarget(tabs, index: 0, by: 1), .some(["c"]))
+        XCTAssertEqual(PaneGroups.neighbourTarget(tabs, index: 1, by: 1), .some(nil))
+        XCTAssertNil(PaneGroups.neighbourTarget(tabs, index: 2, by: 1))
+    }
+
+    func testMovePanesRequestShape() {
+        XCTAssertEqual(NSDictionary(dictionary: Req.movePanes(["p_1", "p_2"], before: "p_3")),
+                       ["type": "move_panes", "pane_ids": ["p_1", "p_2"], "before_pane_id": "p_3"])
+        XCTAssertEqual(NSDictionary(dictionary: Req.movePanes(["p_1"], before: nil)),
+                       ["type": "move_panes", "pane_ids": ["p_1"]])
+    }
 }

@@ -1,0 +1,9 @@
+{
+  "type": "move_panes",
+  "id": 23,
+  "pane_ids": [
+    "p_04ab",
+    "p_5d10"
+  ],
+  "before_pane_id": "p_91c2"
+}

@@ -92,6 +92,7 @@ final class NotificationTests: XCTestCase {
     func testAgentStates() {
         XCTAssertEqual(AgentActivity.of(title: "✳ Claude Code", agent: .claude), .idle)
         XCTAssertEqual(AgentActivity.of(title: "✶ Fix the sidebar", agent: .claude), .working)
+        XCTAssertEqual(AgentActivity.of(title: "◑ Fix the sidebar", agent: .claude), .working)
         XCTAssertEqual(AgentActivity.of(title: "◇  Ready (repo)", agent: .gemini), .idle)
         XCTAssertEqual(AgentActivity.of(title: "✦  Working… (repo)", agent: .gemini), .working)
         XCTAssertEqual(AgentActivity.of(title: "✋  Action required (repo)", agent: .gemini), .needsInput)

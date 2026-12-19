@@ -33,10 +33,13 @@ struct KeyCombo: Codable, Hashable {
         case kVK_Space: return " "
         default: break
         }
+        // Arrows, F-keys, Home/End…: the layout lookup below turns arrows into legacy
+        // control characters (← is 0x1C), so take AppKit's function-key character instead.
+        if let f = e.charactersIgnoringModifiers, f.unicodeScalars.count == 1,
+           (0xF700...0xF8FF).contains(f.unicodeScalars.first!.value) { return f }
         // Unshifted character for this layout, so ⇧⌘[ is stored as "[" + shift.
         guard let c = e.characters(byApplyingModifiers: []), c.unicodeScalars.count == 1 else { return nil }
         let u = c.unicodeScalars.first!.value
-        if (0xF700...0xF8FF).contains(u) { return c } // arrows, F-keys, Home/End…
         if u < 0x20 || u == 0x7F { return nil }
         return c.lowercased()
     }
@@ -166,6 +169,9 @@ final class ShortcutStore {
             .init(id: "focus-right", title: "Focus Pane Right", group: .panes, defaultCombo: k(right, cmdOpt), selector: #selector(wc.focusPaneRight(_:))),
             .init(id: "focus-up", title: "Focus Pane Above", group: .panes, defaultCombo: k(up, cmdOpt), selector: #selector(wc.focusPaneUp(_:))),
             .init(id: "focus-down", title: "Focus Pane Below", group: .panes, defaultCombo: k(down, cmdOpt), selector: #selector(wc.focusPaneDown(_:))),
+            // Rex's client.tab.move.backward / .forward (⌃⇧⇞ / ⌃⇧⇟).
+            .init(id: "move-tab-up", title: "Move Tab Up", group: .panes, defaultCombo: k(pgUp, [.control, .shift]), selector: #selector(wc.moveTabBackward(_:))),
+            .init(id: "move-tab-down", title: "Move Tab Down", group: .panes, defaultCombo: k(pgDn, [.control, .shift]), selector: #selector(wc.moveTabForward(_:))),
             .init(id: "close-pane", title: "Close Pane", group: .panes, defaultCombo: k("w"), selector: #selector(wc.closePane(_:))),
 
             .init(id: "find", title: "Find…", group: .find, defaultCombo: k("f"), selector: #selector(wc.openFind(_:))),

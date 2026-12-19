@@ -104,4 +104,21 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(s.action("line-start")?.text, "\u{01}")
         XCTAssertEqual(s.action("line-end")?.text, "\u{05}")
     }
+
+    /// The layout lookup maps ← to 0x1C and Home to 0x01; arrow combos must still resolve.
+    func testArrowEventsResolveToFunctionKeys() throws {
+        func ev(_ code: UInt16, _ fn: Int, _ m: NSEvent.ModifierFlags) throws -> NSEvent {
+            let c = KeyCombo.fn(fn)
+            return try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: m.union([.function, .numericPad]),
+                                                  timestamp: 0, windowNumber: 0, context: nil, characters: c,
+                                                  charactersIgnoringModifiers: c, isARepeat: false, keyCode: code))
+        }
+        let s = ShortcutStore.shared
+        XCTAssertEqual(KeyCombo(event: try ev(123, NSLeftArrowFunctionKey, .command)), KeyCombo(KeyCombo.fn(NSLeftArrowFunctionKey), .command))
+        XCTAssertEqual(KeyCombo(event: try ev(115, NSHomeFunctionKey, [])), KeyCombo(KeyCombo.fn(NSHomeFunctionKey), []))
+        guard ShortcutStore.textEditingEnabled, !s.isCustomized("line-start"), !s.isCustomized("line-end") else { return }
+        XCTAssertEqual(s.terminalText(for: try ev(123, NSLeftArrowFunctionKey, .command)), "\u{01}")
+        XCTAssertEqual(s.terminalText(for: try ev(124, NSRightArrowFunctionKey, .command)), "\u{05}")
+        XCTAssertEqual(s.terminalText(for: try ev(123, NSLeftArrowFunctionKey, .option)), "\u{1b}b")
+    }
 }

@@ -87,8 +87,9 @@ enum Agent: CaseIterable, Equatable {
 
     // MARK: detection
 
-    /// Claude Code's title spinner frames ("✳ Claude Code", "✶ Fix the sidebar").
-    private static let claudeSpinner: Set<Character> = ["·", "✢", "✳", "✶", "✻", "✽", "*"]
+    /// Claude Code's title spinner frames ("✳ Claude Code", "✶ Fix the sidebar"). Newer
+    /// versions spin a half-filled circle while working ("◑ Fix the sidebar").
+    private static let claudeSpinner: Set<Character> = ["·", "✢", "✳", "✶", "✻", "✽", "*", "◐", "◓", "◑", "◒"]
     /// Gemini CLI's status prefixes ("◇  Ready (repo)", "✦  Working… (repo)").
     private static let geminiStatus: Set<Character> = ["◇", "✦", "✋"]
 

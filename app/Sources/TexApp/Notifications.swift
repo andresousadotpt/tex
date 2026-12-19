@@ -149,7 +149,7 @@ enum ActivityPolicy {
 enum AgentActivity: Equatable {
     case working, idle, needsInput
 
-    /// Claude Code: "✳ …" idle, the other spinner glyphs while working ("✳" is also a
+    /// Claude Code: "✳ …" idle, the other spinner glyphs (and "◐◓◑◒") while working ("✳" is also a
     /// spinner frame, so idle only counts once it holds for `ActivityDetector.settle`).
     /// Gemini CLI: "◇ Ready", "✦ Working…", "✋ Action required".
     static func of(title: String, agent: Agent?) -> AgentActivity? {
@@ -158,7 +158,7 @@ enum AgentActivity: Equatable {
         switch agent {
         case .claude:
             if first == "✳" { return .idle }
-            return "✢✶✻✽·*".contains(first) ? .working : nil
+            return "✢✶✻✽·*◐◓◑◒".contains(first) ? .working : nil
         case .gemini:
             switch first {
             case "◇": return .idle

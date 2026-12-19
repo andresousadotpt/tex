@@ -37,6 +37,10 @@ final class AppModel {
     var seenBells: [String: Int] = [:]
     /// Refreshed every few seconds so relative times in the UI tick.
     var now = Date()
+    /// When each pane last left the screen. Output before then (plus a grace period) was seen,
+    /// or was the redraw a program does when the pane is shown and resized, so it isn't activity.
+    var leftScreen: [String: Date] = [:]
+    @ObservationIgnored private var onScreen: Set<String> = []
 
     @ObservationIgnored private var conn: FrameConnection?
     @ObservationIgnored private var nextID = 1
@@ -312,6 +316,22 @@ final class AppModel {
     func pane(_ id: String?) -> Pane? { guard let id else { return nil }; return allPanes.first { $0.id == id } }
     func session(_ id: String?) -> Session? { guard let id else { return nil }; return sessions.first { $0.id == id } }
 
+    /// Records which panes are on screen now; panes that just left get a `leftScreen` time.
+    func setOnScreen(_ ids: Set<String>) {
+        guard ids != onScreen else { return }
+        let at = Date()
+        for id in onScreen.subtracting(ids) { leftScreen[id] = at }
+        onScreen = ids
+    }
+
+    /// Output in the last 10 s from a pane that isn't on screen, ignoring output from while it
+    /// was on screen and the second after it left (redraws after attach/resize land late).
+    func recentlyActive(_ p: Pane) -> Bool {
+        guard !onScreen.contains(p.id), let t = Fmt.date(p.lastActivity) else { return false }
+        if let left = leftScreen[p.id], t < left.addingTimeInterval(1) { return false }
+        return now.timeIntervalSince(t) < 10
+    }
+
     func unseenBells(_ p: Pane) -> Int { max(0, p.bellCount - (seenBells[p.id] ?? 0)) }
     func markSeen(_ paneID: String) {
         guard let p = pane(paneID), seenBells[paneID] != p.bellCount else { return }
@@ -445,6 +465,16 @@ final class AppModel {
     /// `""` clears the name, so the pane shows its program's title again.
     func renamePane(_ id: String, to name: String) {
         request(Req.renamePane(id, name: name))
+    }
+
+    /// Moves a tab (`ids`: its panes) just before pane `before` (nil = the end of its
+    /// session). The list is reordered at once so the sidebar doesn't jump back while the
+    /// daemon's `sessions` event is on its way.
+    func movePanes(_ ids: [String], before: String?) {
+        guard isConnected, let first = ids.first,
+              let si = sessions.firstIndex(where: { $0.panes.contains { $0.id == first } }) else { return }
+        sessions[si].panes = PaneGroups.reordered(sessions[si].panes, id: \.id, moving: ids, before: before)
+        request(Req.movePanes(ids, before: before))
     }
 
     func startDaemon() {

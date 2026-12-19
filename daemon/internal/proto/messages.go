@@ -55,6 +55,10 @@ type Request struct {
 	// restart: the tex binary to run as the daemon from now on (absolute
 	// path; "" = the daemon's own executable).
 	Binary string `json:"binary,omitempty"`
+	// move_panes: the panes to move, in their new order, and the pane they go
+	// just before ("" = the end of the session).
+	PaneIDs      []string `json:"pane_ids,omitempty"`
+	BeforePaneID string   `json:"before_pane_id,omitempty"`
 }
 
 // ThemeColors is the terminal theme a client sends with set_theme.

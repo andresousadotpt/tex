@@ -135,6 +135,13 @@ func (s *Server) dispatch(c *Conn, r *proto.Request) {
 		s.changed()
 		c.reply(ok(r.ID))
 
+	case "move_panes":
+		if err := s.movePanes(r.PaneIDs, r.BeforePaneID); err != nil {
+			fail(err)
+			return
+		}
+		c.reply(ok(r.ID))
+
 	case "kill_pane":
 		if err := s.killPane(r.PaneID); err != nil {
 			fail(err)

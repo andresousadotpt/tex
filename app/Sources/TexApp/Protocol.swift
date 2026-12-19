@@ -338,6 +338,12 @@ enum Req {
     static func undoClose() -> Msg { ["type": "undo_close"] }
     static func renameSession(_ s: String, name: String) -> Msg { ["type": "rename_session", "session_id": s, "name": name] }
     static func renamePane(_ p: String, name: String) -> Msg { ["type": "rename_pane", "pane_id": p, "name": name] }
+    /// Reorders a session's panes: `ids` go, in that order, just before `before` (nil = the end).
+    static func movePanes(_ ids: [String], before: String?) -> Msg {
+        var o: Msg = ["type": "move_panes", "pane_ids": ids]
+        if let before { o["before_pane_id"] = before }
+        return o
+    }
     static func newSession(name: String?, cwd: String?, command: [String]? = nil, cols: Int, rows: Int) -> Msg {
         var o: Msg = ["type": "new_session", "cols": cols, "rows": rows]
         if let name, !name.isEmpty { o["name"] = name }

@@ -11,6 +11,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     private let header = HeaderItemView()
     private let headerItem = NSMenuItem()
     private var menuOpen = false
+    /// What the menu last showed; an open menu is only touched when this changes.
+    private var shown: String?
 
     override init() {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -21,6 +23,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         headerItem.view = header
+        headerItem.submenu = NSMenu()
+        headerItem.submenu?.autoenablesItems = false
         rebuild()
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(modelChanged), name: AppModel.sessionsChanged, object: nil)
@@ -46,6 +50,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         return img
     }()
 
+    /// Model updates arrive often (every session snapshot). While the menu is open, the
+    /// header row and its submenu stay the same objects, and the rows below it are only rebuilt
+    /// when what they show changed; removing the hovered row makes its highlight blink.
     @objc private func modelChanged() {
         header.update(model: model)
         if menuOpen { rebuild() }
@@ -62,10 +69,17 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     }
 
     private func rebuild() {
-        menu.removeAllItems()
         header.update(model: model)
-        headerItem.submenu = daemonSubmenu()
-        menu.addItem(headerItem)
+        let now = signature
+        if now == shown, menu.items.first === headerItem { return }
+        shown = now
+        if let sub = headerItem.submenu { fillDaemonSubmenu(sub) }
+        if menu.items.first !== headerItem {
+            menu.removeAllItems()
+            menu.addItem(headerItem)
+        } else {
+            while menu.items.count > 1 { menu.removeItem(at: menu.items.count - 1) }
+        }
         menu.addItem(.separator())
 
         let versions = NSMenuItem()
@@ -108,15 +122,25 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menu.addItem(NSMenuItem(title: "Quit tex", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
+    /// Everything the menu rows (other than the header's own drawing) depend on.
+    private var signature: String {
+        var parts = versionLines
+        parts.append("c=\(model.isConnected) u=\(model.userStopped) s=\(texSocketPath())")
+        if let (d, a) = model.daemonVersionMismatch { parts.append("m=\(d)/\(a)") }
+        for s in model.sessions {
+            parts.append("\(s.id)|\(s.name)|\(s.panes.count)|\(s.panes.contains(where: \.isRunning))")
+        }
+        return parts.joined(separator: "\n")
+    }
+
     private var versionLines: [String] {
         let app = AppModel.bundledVersion ?? "0.1.0-dev"
         let d = model.daemonVersion
         return ["Tex \(app)", "texd \(d ?? "—")"]
     }
 
-    private func daemonSubmenu() -> NSMenu {
-        let m = NSMenu()
-        m.autoenablesItems = false
+    private func fillDaemonSubmenu(_ m: NSMenu) {
+        m.removeAllItems()
         let url = "unix://" + texSocketPath()
         let sock = NSMenuItem(title: url, action: #selector(copySocket(_:)), keyEquivalent: "")
         sock.target = self
@@ -136,7 +160,6 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
             start.isEnabled = model.userStopped
             m.addItem(start)
         }
-        return m
     }
 
     static var logPath: String {

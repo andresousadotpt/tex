@@ -80,6 +80,9 @@ type handoffClosed struct {
 	Pane      *handoffPane   `json:"pane,omitempty"`
 	Session   handoffSession `json:"session"`
 	Remaining time.Duration  `json:"remaining"`
+	// Index is where a closed pane sat in its session; nil (an older daemon)
+	// means the end.
+	Index *int `json:"index,omitempty"`
 }
 
 type handoffResume struct {
@@ -293,6 +296,8 @@ func (s *Server) handOver(binary string, ln *Listener) error {
 		if r.it.pane != nil {
 			hp := fps[0].hp
 			hc.Pane = &hp
+			idx := r.it.index
+			hc.Index = &idx
 		} else {
 			for _, fp := range fps {
 				hc.Session.Panes = append(hc.Session.Panes, fp.hp)
@@ -512,7 +517,10 @@ func (s *Server) Adopt(h *Handoff) {
 	now := time.Now()
 	for _, hc := range h.Closed {
 		meta := &Session{ID: hc.Session.ID, Name: hc.Session.Name, CreatedAt: hc.Session.CreatedAt}
-		it := &closedItem{session: meta}
+		it := &closedItem{session: meta, index: -1}
+		if hc.Index != nil {
+			it.index = *hc.Index
+		}
 		if hc.Pane != nil {
 			if it.pane = s.adoptPaneLocked(*hc.Pane); it.pane == nil {
 				continue

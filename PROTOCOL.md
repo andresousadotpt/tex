@@ -76,7 +76,8 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
   would start that agent again in this pane (see "Saving and restoring"). Absent otherwise.
   It never carries the command, which can hold secrets.
 - Ids are short random strings with a `s_` / `p_` prefix. Sessions are ordered by
-  `created_at`, panes by `created_at` inside each session.
+  `created_at`. Panes are in the order the user gave them inside each session (see
+  `move_panes`); a new pane goes at the end.
 
 ## Requests (client → daemon)
 
@@ -88,6 +89,7 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
 | `new_pane` | `session_id`, `cwd?`, `command?`, `cols?`, `rows?` | `{"type":"pane_created","pane":Pane}` |
 | `rename_session` | `session_id`, `name` | `{"type":"ok"}` |
 | `rename_pane` | `pane_id`, `name?` (`""` or absent clears it) | `{"type":"ok"}` |
+| `move_panes` | `pane_ids` (one or more, all in one session, in their new order), `before_pane_id?` (a pane of that session, not in `pane_ids`; absent = the end) | `{"type":"ok"}`; a `sessions` event follows if the order changed. See "Tab order" |
 | `kill_pane` | `pane_id` | `{"type":"ok"}` (SIGHUP to the process group, then removes the pane) |
 | `kill_session` | `session_id` | `{"type":"ok"}` |
 | `close_pane` | `pane_id` | `{"type":"ok"}` (hides the pane; it can be reopened with `undo_close`, see "Closing and reopening") |
@@ -222,7 +224,7 @@ FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
   killed (SIGHUP, exactly as `kill_pane`) 10 minutes after it was closed, unless it was
   reopened first.
 - `undo_close` reopens the newest item on the stack. A pane goes back into its session at
-  its old position (panes stay ordered by `created_at`); if its session is gone, the
+  its old index in the session's order; if its session is gone, the
   session is recreated with its old id, name and `created_at`. A session comes back with
   its old id and panes. Ids never change. A reopened name that is taken meanwhile is
   deduped like `new_session` names. The reply is `pane_created` or `session_created`.
@@ -232,6 +234,17 @@ FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
 - `status` counts listed panes and sessions only, not closed ones.
 - `shutdown` kills closed items too. `kill_pane` / `kill_session` still kill at once and
   don't touch the stack.
+
+### Tab order
+
+- A session's panes are listed in one order, which the daemon owns so that every client
+  shows the same order. Clients show each pane (or each split group of panes) as a tab in
+  that order.
+- `move_panes` takes `pane_ids` out of the order and puts them back together, in the
+  order given, just before `before_pane_id`, or at the end. A client moves a split tab by
+  passing all its panes. Panes never move between sessions.
+- The order is saved with the sessions and survives a restart of texd (both a restore
+  from `state.json` and an in-place restart).
 
 ### Saving and restoring
 

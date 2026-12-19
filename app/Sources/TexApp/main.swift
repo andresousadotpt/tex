@@ -274,6 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bound("previous-session"),
             bound("next-session"),
             tabsSubmenu(),
+            bound("move-tab-up"),
+            bound("move-tab-down"),
             .separator(),
             bound("rename-session"),
             bound("refresh-sessions"),

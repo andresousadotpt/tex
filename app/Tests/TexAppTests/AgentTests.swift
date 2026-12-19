@@ -5,6 +5,7 @@ final class AgentTests: XCTestCase {
     func testDetectsFromTitle() {
         XCTAssertEqual(Agent.detect(title: "✳ Claude Code", command: ["/bin/zsh"]), .claude)
         XCTAssertEqual(Agent.detect(title: "✶ Fix the sidebar rows", command: ["/bin/zsh"]), .claude)
+        XCTAssertEqual(Agent.detect(title: "◑ Fix the sidebar rows", command: ["/bin/zsh"]), .claude)
         XCTAssertEqual(Agent.detect(title: "claude ~/repos/x", command: ["/bin/zsh"]), .claude)
         XCTAssertEqual(Agent.detect(title: "OC | Refactor parser", command: ["/bin/zsh"]), .opencode)
         XCTAssertEqual(Agent.detect(title: "opencode", command: ["/bin/zsh"]), .opencode)

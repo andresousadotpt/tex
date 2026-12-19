@@ -44,6 +44,43 @@ enum PaneGroups {
         return order[(i + d + order.count) % order.count].first
     }
 
+    /// The `move_panes` request that puts `tab` (its pane ids, layout order) just in front
+    /// of `target` (another tab of the same session; nil = the end). `sessionOrder` is the
+    /// session's pane ids in daemon order. `before` is the target's first pane in session
+    /// order, since that is where its row sits. Nil when the order would not change.
+    static func moveRequest(tab: [String], before target: [String]?, sessionOrder: [String]) -> (ids: [String], before: String?)? {
+        guard !tab.isEmpty else { return nil }
+        let moving = Set(tab)
+        var before: String?
+        if let target {
+            if target.contains(where: moving.contains) { return nil }
+            let t = Set(target)
+            guard let first = sessionOrder.first(where: t.contains) else { return nil }
+            before = first
+        }
+        guard reordered(sessionOrder, id: { $0 }, moving: tab, before: before) != sessionOrder else { return nil }
+        return (tab, before)
+    }
+
+    /// `items` after `move_panes`: `ids` taken out and put back, in that order, just before
+    /// `before` (nil or unknown = the end). The daemon does the same (PROTOCOL.md "Tab order").
+    static func reordered<T>(_ items: [T], id: (T) -> String, moving ids: [String], before: String?) -> [T] {
+        let moving = Set(ids)
+        let byID = Dictionary(items.map { (id($0), $0) }, uniquingKeysWith: { a, _ in a })
+        let rest = items.filter { !moving.contains(id($0)) }
+        let at = before.flatMap { b in rest.firstIndex { id($0) == b } } ?? rest.count
+        return Array(rest[..<at]) + ids.compactMap { byID[$0] } + Array(rest[at...])
+    }
+
+    /// The tab ⌃⇧⇞ (`d` = -1) or ⌃⇧⇟ (`d` = 1) moves the tab at `index` in front of, as
+    /// `move_panes` wants it: `.some(nil)` = the end; nil = it can't move that way.
+    static func neighbourTarget(_ tabs: [[String]], index i: Int, by d: Int) -> [String]?? {
+        guard tabs.indices.contains(i) else { return nil }
+        if d < 0 { return i > 0 ? .some(tabs[i - 1]) : nil }
+        guard i + 1 < tabs.count else { return nil }
+        return i + 2 < tabs.count ? .some(tabs[i + 2]) : .some(nil)
+    }
+
     /// The pane a row stands for: the focused one if it is in the row, else the first.
     static func representative(_ row: Row, focused: String?) -> Pane? {
         row.panes.first { $0.id == focused } ?? row.panes.first

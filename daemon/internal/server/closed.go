@@ -28,6 +28,8 @@ type closedItem struct {
 	// pane is set for a closed pane; session is the session it belonged to (its
 	// Panes field is not used).
 	pane *pane.Pane
+	// index is where the closed pane sat in its session (-1 = unknown, the end).
+	index int
 	// session is the closed session (with its panes) or the closed pane's session.
 	session *Session
 	timer   *time.Timer
@@ -135,8 +137,9 @@ func (s *Server) closePane(id string) error {
 	if ss != nil {
 		meta.Name, meta.CreatedAt = ss.Name, ss.CreatedAt
 	}
+	index := s.paneIndexLocked(p)
 	s.removePaneLocked(p)
-	evicted := s.pushClosedLocked(&closedItem{pane: p, session: meta})
+	evicted := s.pushClosedLocked(&closedItem{pane: p, index: index, session: meta})
 	conns := s.connList()
 	s.mu.Unlock()
 	for _, c := range conns {
@@ -214,8 +217,12 @@ func (s *Server) undoClose() (*pane.Pane, *Session, error) {
 		}
 		s.insertSessionLocked(ss)
 	}
-	ss.Panes = append(ss.Panes, p)
-	sort.SliceStable(ss.Panes, func(i, j int) bool { return ss.Panes[i].CreatedAt.Before(ss.Panes[j].CreatedAt) })
+	// Back where it was; the order is the user's (move_panes), not created_at.
+	if i := it.index; i >= 0 && i < len(ss.Panes) {
+		ss.Panes = append(ss.Panes[:i], append([]*pane.Pane{p}, ss.Panes[i:]...)...)
+	} else {
+		ss.Panes = append(ss.Panes, p)
+	}
 	s.panes[p.ID] = p
 	log.Printf("pane %s reopened", p.ID)
 	return p, nil, nil

@@ -1,0 +1,76 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write  # upload CodeQL SARIF results
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Go: cgo + libghostty means the extractor must watch a real build.
+          - language: go
+            build-mode: manual
+            runner: macos-26
+          # Swift: CodeQL only supports traced (autobuild/manual) builds, on
+          # macOS. Manual keeps it to `swift build` of the package.
+          - language: swift
+            build-mode: manual
+            runner: macos-26
+          - language: actions
+            build-mode: none
+            runner: ubuntu-latest
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Zig (pinned, checksum-verified)
+        if: matrix.language == 'go'
+        run: scripts/ci/install-zig.sh "$RUNNER_TEMP/zig"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.language == 'go'
+        with:
+          go-version-file: daemon/go.mod
+          cache: false
+
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Build daemon
+        if: matrix.language == 'go'
+        run: make daemon
+
+      - name: Build app
+        if: matrix.language == 'swift'
+        run: swift build --package-path app
+
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

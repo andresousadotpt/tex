@@ -1,0 +1,9 @@
+{
+  "type": "hello_ok",
+  "re": 1,
+  "version": 1,
+  "pid": 5945,
+  "started_at": "2026-12-19T00:41:07Z",
+  "engine": "libghostty-vt 0.1.0",
+  "daemon_version": "0.1.0"
+}

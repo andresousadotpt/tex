@@ -1,0 +1,56 @@
+{
+  "type": "screen",
+  "pane_id": "p_91c2",
+  "full": false,
+  "cols": 24,
+  "rows": 4,
+  "colors": {
+    "fg": "#C9CCD4",
+    "bg": "#0D0E11",
+    "cursor": "#FF7A1F"
+  },
+  "cursor": {
+    "x": 9,
+    "y": 3,
+    "visible": true,
+    "style": "block",
+    "blink": false
+  },
+  "scrollback": {
+    "offset": 0,
+    "total": 0
+  },
+  "styles": {
+    "0": {},
+    "7": {
+      "b": true
+    }
+  },
+  "lines": [
+    {
+      "y": 3,
+      "runs": [
+        {
+          "t": "$ ",
+          "s": 0,
+          "w": 1
+        },
+        {
+          "t": "make",
+          "s": 7,
+          "w": 1
+        },
+        {
+          "t": " ",
+          "s": 0,
+          "w": 1
+        },
+        {
+          "t": "🙂",
+          "s": 0,
+          "w": 2
+        }
+      ]
+    }
+  ]
+}

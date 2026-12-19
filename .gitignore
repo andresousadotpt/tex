@@ -1,0 +1,17 @@
+build/
+.build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+.DS_Store
+daemon/third_party/build/
+
+# Personal agent files (never commit)
+.claude/settings.local.json
+CLAUDE.local.md
+AGENTS.override.md
+# Agent planning notes (local only)
+docs/agents/
+# Build logs
+daemon/.build.log
+__pycache__/
+*.pyc

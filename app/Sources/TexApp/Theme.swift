@@ -1,0 +1,199 @@
+import AppKit
+import SwiftUI
+
+/// Design tokens shared by AppKit and SwiftUI code.
+enum Theme {
+    static let windowBG = NSColor(hex: "#16181C")!
+    static let cardBG = NSColor(hex: "#0D0E11")!
+    static let cardBorder = NSColor(hex: "#22252B")!
+    static let rowSelected = NSColor(hex: "#262930")!
+    static let paletteBG = NSColor(hex: "#1A1C21")!
+    static let paletteSelected = NSColor(hex: "#2A2D35")!
+    static let textPrimary = NSColor(hex: "#E6E8EE")!
+    static let textBright = NSColor(hex: "#F2F3F6")!
+    static let textRow = NSColor(hex: "#C9CCD4")!
+    static let textMuted = NSColor(hex: "#6B7080")!
+    static let textFaint = NSColor(hex: "#4B5060")!
+    static let accent = NSColor(hex: "#FF7A1F")!
+    static let green = NSColor(hex: "#4FB477")!
+    static let red = NSColor(hex: "#E5534B")!
+
+    static let sidebarWidth: CGFloat = 240
+    static let cardMargin: CGFloat = 8
+    static let cardRadius: CGFloat = 10
+    static let cardHeader: CGFloat = 34
+}
+
+extension Color {
+    init(_ ns: NSColor) { self.init(nsColor: ns) }
+    static let texWindow = Color(Theme.windowBG)
+    static let texCard = Color(Theme.cardBG)
+    static let texBorder = Color(Theme.cardBorder)
+    static let texRowSelected = Color(Theme.rowSelected)
+    static let texPalette = Color(Theme.paletteBG)
+    static let texPaletteSelected = Color(Theme.paletteSelected)
+    static let texPrimary = Color(Theme.textPrimary)
+    static let texBright = Color(Theme.textBright)
+    static let texRow = Color(Theme.textRow)
+    static let texMuted = Color(Theme.textMuted)
+    static let texFaint = Color(Theme.textFaint)
+    static let texAccent = Color(Theme.accent)
+    static let texGreen = Color(Theme.green)
+    static let texRed = Color(Theme.red)
+}
+
+extension NSColor {
+    convenience init?(hex: String) {
+        var s = hex.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        self.init(srgbRed: CGFloat((v >> 16) & 0xFF) / 255,
+                  green: CGFloat((v >> 8) & 0xFF) / 255,
+                  blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
+}
+
+/// Cache of parsed `#RRGGBB` colours (the daemon sends hex strings per style).
+enum ColorCache {
+    private static var cache: [String: CGColor] = [:]
+    static func cg(_ hex: String?) -> CGColor? {
+        guard let hex else { return nil }
+        if let c = cache[hex] { return c }
+        guard let ns = NSColor(hex: hex) else { return nil }
+        let c = ns.cgColor
+        cache[hex] = c
+        return c
+    }
+}
+
+/// Terminal font handling (JetBrains Mono → SF Mono → Menlo), size adjustable with ⌘+/⌘-/⌘0.
+final class TerminalFonts {
+    static let shared = TerminalFonts()
+    static let defaultSize: CGFloat = 13
+    static let changed = Notification.Name("TexTerminalFontChanged")
+
+    private(set) var size: CGFloat
+    private(set) var regular: NSFont = .systemFont(ofSize: 13)
+    private(set) var bold: NSFont = .systemFont(ofSize: 13)
+    private(set) var italic: NSFont = .systemFont(ofSize: 13)
+    private(set) var boldItalic: NSFont = .systemFont(ofSize: 13)
+    private(set) var cellWidth: CGFloat = 8
+    private(set) var cellHeight: CGFloat = 18
+    private(set) var ascent: CGFloat = 13
+    /// Natural advance of one glyph in `regular`; used to kern runs onto the cell grid.
+    private(set) var advance: CGFloat = 8
+
+    private init() {
+        let saved = UserDefaults.standard.double(forKey: "terminalFontSize")
+        size = saved >= 8 ? CGFloat(saved) : TerminalFonts.defaultSize
+        rebuild()
+    }
+
+    func setSize(_ s: CGFloat) {
+        size = min(max(s, 8), 32)
+        UserDefaults.standard.set(Double(size), forKey: "terminalFontSize")
+        rebuild()
+        NotificationCenter.default.post(name: TerminalFonts.changed, object: nil)
+    }
+
+    private func rebuild() {
+        let base = NSFont(name: "JetBrainsMono-Regular", size: size)
+            ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        regular = base
+        let fm = NSFontManager.shared
+        bold = NSFont(name: "JetBrainsMono-Bold", size: size) ?? fm.convert(base, toHaveTrait: .boldFontMask)
+        italic = NSFont(name: "JetBrainsMono-Italic", size: size) ?? fm.convert(base, toHaveTrait: .italicFontMask)
+        boldItalic = NSFont(name: "JetBrainsMono-BoldItalic", size: size)
+            ?? fm.convert(bold, toHaveTrait: .italicFontMask)
+        let ct = base as CTFont
+        var glyph = CGGlyph(0)
+        var ch: UniChar = 0x4D // "M"
+        CTFontGetGlyphsForCharacters(ct, &ch, &glyph, 1)
+        var adv = CGSize.zero
+        CTFontGetAdvancesForGlyphs(ct, .horizontal, &glyph, &adv, 1)
+        advance = adv.width
+        cellWidth = max(1, adv.width.rounded())
+        let a = CTFontGetAscent(ct), d = CTFontGetDescent(ct), l = CTFontGetLeading(ct)
+        cellHeight = ceil(a + d + max(l, size * 0.1))
+        ascent = a + (cellHeight - (a + d)) / 2
+    }
+
+    func font(bold b: Bool, italic i: Bool) -> NSFont {
+        switch (b, i) {
+        case (true, true): return boldItalic
+        case (true, false): return bold
+        case (false, true): return italic
+        default: return regular
+        }
+    }
+}
+
+/// Logo artwork, embedded so the app renders it without bundle resources (NSImage reads SVG).
+enum Logo {
+    static let markPath = "M410 211H481V385H696V507H591V458H481V793H410V458H328V385H410Z"
+
+    static let markSVG = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="328 211 368 582" width="368" height="582">
+      <path d="\(markPath)" fill="#FF7A1F"/>
+    </svg>
+    """
+
+    static let iconSVG = """
+    <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+      <defs>
+        <radialGradient id="bg" cx="50%" cy="42%" r="75%">
+          <stop offset="0" stop-color="#232325"/><stop offset="1" stop-color="#161617"/>
+        </radialGradient>
+        <linearGradient id="glyph" x1="328" y1="211" x2="696" y2="793" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#FF7A1F"/><stop offset="1" stop-color="#E8530E"/>
+        </linearGradient>
+      </defs>
+      <rect width="1024" height="1024" rx="184" fill="url(#bg)"/>
+      <path d="\(markPath)" fill="url(#glyph)"/>
+    </svg>
+    """
+
+    static let mark: NSImage = NSImage(data: Data(markSVG.utf8)) ?? NSImage()
+
+    /// The bundled .icns when running from Tex.app, else the SVG.
+    static let appIcon: NSImage = {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let img = NSImage(contentsOf: url) { return img }
+        return NSImage(data: Data(iconSVG.utf8)) ?? NSImage()
+    }()
+}
+
+enum Fmt {
+    /// "2d 4h", "13m", "4s".
+    static func duration(_ t: TimeInterval) -> String {
+        let s = max(0, Int(t))
+        if s < 60 { return "\(s)s" }
+        if s < 3600 { return "\(s / 60)m" }
+        if s < 86400 { let h = s / 3600, m = (s % 3600) / 60; return m > 0 ? "\(h)h \(m)m" : "\(h)h" }
+        let d = s / 86400, h = (s % 86400) / 3600
+        return h > 0 ? "\(d)d \(h)h" : "\(d)d"
+    }
+
+    /// Largest unit only: "6h", "2d".
+    static func coarse(_ t: TimeInterval) -> String {
+        String(duration(t).split(separator: " ").first ?? "0s")
+    }
+
+    static func tildePath(_ p: String) -> String {
+        let home = NSHomeDirectory()
+        if p == home { return "~" }
+        if p.hasPrefix(home + "/") { return "~" + p.dropFirst(home.count) }
+        return p
+    }
+
+    private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f
+    }()
+    private static let isoFrac: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+    static func date(_ s: String?) -> Date? {
+        guard let s, !s.isEmpty else { return nil }
+        return isoFrac.date(from: s) ?? iso.date(from: s)
+    }
+}

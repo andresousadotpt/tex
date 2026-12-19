@@ -1,0 +1,12 @@
+{
+  "type": "status",
+  "re": 3,
+  "pid": 5945,
+  "version": "0.1.0",
+  "started_at": "2026-12-19T00:41:07Z",
+  "socket": "/Users/me/Library/Application Support/tex/tex.sock",
+  "engine": "libghostty-vt 0.1.0",
+  "panes_running": 1,
+  "panes_exited": 1,
+  "sessions": 1
+}

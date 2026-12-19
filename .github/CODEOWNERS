@@ -1,0 +1,9 @@
+# Default owner for everything.
+*                     @andresousadotpt
+
+# Changes here affect release integrity; called out so rulesets can require
+# code-owner review for them even if the default changes later.
+/.github/             @andresousadotpt
+/scripts/ci/          @andresousadotpt
+/SECURITY.md          @andresousadotpt
+/docs/RELEASING.md    @andresousadotpt

@@ -1,0 +1,50 @@
+{
+  "type": "sessions",
+  "re": 2,
+  "sessions": [
+    {
+      "id": "s_7f3a",
+      "name": "tex",
+      "created_at": "2026-12-19T00:41:07Z",
+      "clients": 1,
+      "panes": [
+        {
+          "id": "p_91c2",
+          "session_id": "s_7f3a",
+          "title": "zsh ~/repos/personal/tex",
+          "cwd": "/Users/me/repos/personal/tex",
+          "command": [
+            "/bin/zsh",
+            "-l"
+          ],
+          "pid": 48211,
+          "status": "running",
+          "exit_code": null,
+          "bell_count": 0,
+          "cols": 120,
+          "rows": 40,
+          "created_at": "2026-12-19T00:41:07Z",
+          "last_activity": "2026-12-19T00:42:37Z"
+        },
+        {
+          "id": "p_04ab",
+          "session_id": "s_7f3a",
+          "title": "make ~/repos/personal/tex",
+          "cwd": "/Users/me/repos/personal/tex",
+          "command": [
+            "make",
+            "test"
+          ],
+          "pid": 48300,
+          "status": "exited",
+          "exit_code": 0,
+          "bell_count": 2,
+          "cols": 120,
+          "rows": 40,
+          "created_at": "2026-12-19T00:42:07Z",
+          "last_activity": "2026-12-19T00:42:37Z"
+        }
+      ]
+    }
+  ]
+}

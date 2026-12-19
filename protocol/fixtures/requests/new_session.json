@@ -1,0 +1,12 @@
+{
+  "type": "new_session",
+  "id": 4,
+  "name": "tex",
+  "cwd": "/Users/me/repos/personal/tex",
+  "command": [
+    "/bin/zsh",
+    "-l"
+  ],
+  "cols": 120,
+  "rows": 40
+}

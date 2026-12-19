@@ -1,0 +1,188 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Newest GitHub-hosted arm64 image with a Swift 6.3 Xcode: macos-26 ships
+  # Xcode 26.4.1 / 26.5 / 26.6 (Swift 6.3.1 / 6.3.2 / 6.3.3). The xcode-27
+  # image only has Swift 6.4. Pin Xcode explicitly so image default bumps
+  # don't change the toolchain under us.
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  SWIFT_MAJOR_MINOR: "6.3"
+
+jobs:
+  # Decide whether the expensive macOS build is needed. Done in a job (not with
+  # workflow-level `paths:`) so the required `CI OK` check (job id `ci-ok`) always reports.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base="$PR_BASE"
+          else
+            base="$PUSH_BEFORE"
+          fi
+          # New branch, force push or unknown base: build everything.
+          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$base" HEAD)"
+          printf '%s\n' "$changed"
+          # Anything outside docs/design/markdown/templates counts as code.
+          if printf '%s\n' "$changed" | grep -qvE '^(docs/|design/|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$|[^/]+\.md$|$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  workflow-lint:
+    name: Lint workflows (actionlint, zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: daemon/go.mod
+          cache: false
+      - name: actionlint
+        # Module checksum is verified against sum.golang.org by `go run`.
+        # shellcheck on ubuntu-latest is picked up automatically.
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: "1.33.1"
+          # Fail the job on findings instead of only uploading SARIF.
+          advanced-security: false
+          persona: regular
+
+  build:
+    name: Build and test (macOS arm64)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Zig (pinned, checksum-verified)
+        run: scripts/ci/install-zig.sh "$RUNNER_TEMP/zig"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+
+      - name: Check toolchain
+        run: scripts/ci/check-toolchain.sh "$SWIFT_MAJOR_MINOR"
+
+      # libghostty-vt build output + Zig package/compile caches (all live in
+      # daemon/.build, see daemon/Makefile). CI only: release.yml never
+      # restores caches.
+      - name: Cache libghostty / Zig
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: daemon/.build
+          key: libghostty-${{ runner.os }}-${{ runner.arch }}-zig0.17.1-xcode26.6-${{ hashFiles('daemon/go.sum', 'daemon/Makefile') }}
+
+      - name: Build daemon
+        run: make daemon
+
+      - name: go vet
+        run: make -C daemon vet
+
+      - name: go test -race
+        env:
+          GOFLAGS: -race
+        run: make test
+
+      - name: govulncheck
+        run: scripts/ci/govulncheck.sh
+
+      - name: Swift tests
+        run: |
+          if [[ -d app/Tests ]]; then
+            swift test --package-path app
+          else
+            echo "no app/Tests yet, skipping"
+          fi
+
+      - name: Build Tex.app
+        run: make app
+
+      - name: Zip Tex.app
+        run: |
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent build/Tex.app "dist/Tex-${GITHUB_SHA::12}-macos-arm64.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Tex-app-${{ github.sha }}
+          path: dist/*.zip
+          retention-days: 3
+          if-no-files-found: error
+
+  # Single required status check for branch protection.
+  ci-ok:
+    name: CI OK
+    needs: [changes, workflow-lint, build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "a required job ended with: $r"; exit 1 ;;
+            esac
+          done

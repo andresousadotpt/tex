@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>tex</title>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="75%">
+      <stop offset="0" stop-color="#232325"/>
+      <stop offset="1" stop-color="#161617"/>
+    </radialGradient>
+    <linearGradient id="glyph" x1="328" y1="211" x2="696" y2="793" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF7A1F"/>
+      <stop offset="1" stop-color="#E8530E"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="28"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" rx="184" fill="url(#bg)"/>
+  <path d="M410 211H481V385H696V507H591V458H481V793H410V458H328V385H410Z" fill="#FF6A00" opacity="0.28" filter="url(#glow)"/>
+  <path d="M410 211H481V385H696V507H591V458H481V793H410V458H328V385H410Z" fill="url(#glyph)"/>
+</svg>

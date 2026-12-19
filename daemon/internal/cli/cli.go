@@ -352,6 +352,6 @@ func newDaemon() *cobra.Command {
 		},
 	}
 	stop.Flags().BoolVar(&discard, "discard", false, "delete the saved sessions instead of restoring them at the next start")
-	cmd.AddCommand(status, stop)
+	cmd.AddCommand(status, stop, newDaemonRestart())
 	return cmd
 }

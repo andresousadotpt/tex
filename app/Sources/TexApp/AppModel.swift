@@ -461,6 +461,36 @@ final class AppModel {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { finish() }
     }
 
+    /// Restarts texd in place from the tex binary bundled with this app (an update's new
+    /// daemon); every pane keeps running (PROTOCOL.md "Restarting texd"). `done(nil)` once
+    /// texd accepted; `done(reason)` if it can't restart in place (an older texd, or a
+    /// binary that fails its check), in which case nothing changed.
+    func restartDaemon(done: @escaping (String?) -> Void) {
+        guard isConnected else { done("texd isn’t running."); return }
+        let cand = SpawnGuard.candidatePath(env: ProcessInfo.processInfo.environment, bundleURL: Bundle.main.bundleURL)
+        guard case .ok(let path) = SpawnGuard.validate(candidate: cand, selfExecutable: Bundle.main.executableURL?.path) else {
+            done("This copy of Tex has no tex binary to restart texd with.")
+            return
+        }
+        var finished = false
+        request(Req.restart(binary: path)) { env, _ in
+            guard !finished else { return }
+            finished = true
+            if env.type == "error" {
+                let msg = env.message ?? ""
+                done(msg.hasPrefix("unknown type") ? "This texd is too old to restart in place." : msg)
+            } else {
+                done(nil)
+            }
+        }
+        // The binary check runs before texd answers and takes up to 5 s.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            guard !finished else { return }
+            finished = true
+            done(nil) // the connection closed mid-restart; reconnecting shows the outcome
+        }
+    }
+
     func showError(_ msg: String?) {
         NSLog("texd error: \(msg ?? "unknown")")
         lastError = msg

@@ -9,12 +9,12 @@ file adds to the root `AGENTS.md` and doesn't repeat it.
 | `cmd/tex` | `main`: calls `internal/cli`. |
 | `internal/proto` | Go side of `PROTOCOL.md`: framing, message types, `SocketPath`, `LogPath`. |
 | `internal/screen` | libghostty screen → `screen` events (runs, styles). Generates `protocol/fixtures/`. |
-| `internal/pane` | pty + process per pane, keys, cwd via `proc_pidinfo` (cgo). |
-| `internal/server` | Socket listener (`listen.go`), peer check, request handling, login-env capture (`env.go`), saving/restoring sessions and agent resume records (`state.go`). |
+| `internal/pane` | pty + process per pane, keys, cwd via `proc_pidinfo` (cgo). `handoff.go`: freezing a pane for a restart, adopting it after, and saved screens. |
+| `internal/server` | Socket listener (`listen.go`), peer check, request handling, login-env capture (`env.go`), saving/restoring sessions and agent resume records (`state.go`), restarting in place (`handoff.go`). |
 | `internal/resume` | Builds an agent's resume command from its real process (ancestry, `kern.procargs2`) and the shell argv that runs it on restore. |
-| `internal/claudehook` | Adds/removes tex's SessionStart hook in Claude Code's `settings.json`, keeping key order and following symlinks. |
+| `internal/agenthook` | Adds/removes tex's SessionStart hook in an agent's hook file (Claude Code `settings.json`, Codex `hooks.json`, an opencode TUI plugin file), keeping key order and following symlinks. |
 | `internal/client` | Client used by the CLI (dial, call, attach). |
-| `internal/cli` | Cobra commands: `ls`, `new`, `attach`, `kill`, `daemon [status|stop [--discard]]`, `integrations [status|install|uninstall] claude`, `version`, and the hidden `__internal agent-report` that hooks run. |
+| `internal/cli` | Cobra commands: `ls`, `new`, `attach`, `kill`, `daemon [status|stop [--discard]|restart]`, `integrations [status|install|uninstall] <claude|codex|opencode>`, `version`, and the hidden `__internal agent-report` (run by hooks) and `__internal handoff-version` (run by a restarting daemon). |
 
 ## Commands (run from the repo root)
 | Task | Command |
@@ -46,10 +46,18 @@ the Go cache is blocked, `GOCACHE=$TMPDIR/tex-gocache` is enough.
 ## Rules for this module
 - **Security-critical:**
   - `internal/server/listen.go`: dir `0700`, `flock` on `tex.lock`, socket `0600`.
+  - `internal/server/secure.go`: the socket dir must be ours and not a symlink, only a
+    stale socket is ever replaced, and `state.json` is restored only if it is a private
+    regular file (`CheckPrivateFile`, called from `cli/daemon.go`). The log is `0600`.
   - `server.go` `peerAllowed`: the uid check.
   - Don't weaken them. Don't add a TCP listener. Mention any change to them in your summary.
+- Restarting in place (`server/handoff.go`, PROTOCOL.md "Restarting texd") execs a new
+  program with the same pid. Only the socket, the lock and the unlinked handoff file may
+  stay open across exec: every other descriptor keeps `FD_CLOEXEC`, and a failed exec
+  puts it back. The handoff file and saved screens hold pane contents and the login
+  environment: never log them. The exec can't run inside `go test`; `make e2e` covers it.
 - `state.json` (saved sessions) and resume records hold commands that can contain secrets.
-  Never log them. Tests never touch the real `~/.claude/settings.json`; they pass a temp path.
+  Never log them. Tests never touch the real `~/.claude`, `~/.codex` or `~/.config/opencode`; they pass temp paths.
 - `internal/server/env.go` captures the user's login environment. Never log it or put
   it in test output. Tests set `TEX_SKIP_LOGIN_ENV=1`.
 - Tests that start a daemon use a temp dir (`os.MkdirTemp`/`t.TempDir()`) for `TEX_SOCKET`

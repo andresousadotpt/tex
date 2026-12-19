@@ -31,6 +31,9 @@ type closedItem struct {
 	// session is the closed session (with its panes) or the closed pane's session.
 	session *Session
 	timer   *time.Timer
+	// closedAt and grace give the deadline, which a restart carries over.
+	closedAt time.Time
+	grace    time.Duration
 }
 
 func (it *closedItem) panes() []*pane.Pane {
@@ -80,7 +83,8 @@ func (s *Server) closedSessionIDLocked(id string) bool {
 // pushClosedLocked adds it to the stack, starts its grace timer and returns the
 // items pushed out by the bound (the caller kills them after unlocking).
 func (s *Server) pushClosedLocked(it *closedItem) []*closedItem {
-	it.timer = time.AfterFunc(s.closeGrace(), func() { s.expireClosed(it) })
+	it.closedAt, it.grace = time.Now(), s.closeGrace()
+	it.timer = time.AfterFunc(it.grace, func() { s.expireClosed(it) })
 	s.closed = append(s.closed, it)
 	var evicted []*closedItem
 	for len(s.closed) > s.closedMax() {

@@ -75,6 +75,9 @@ type Server struct {
 	saveMu      sync.Mutex // serialises writes of the state file
 	saveStopped bool       // guarded by mu; set once shutdown has saved
 
+	restarting  bool         // guarded by mu; a restart is handing over
+	acceptPause *acceptPause // guarded by mu; set while a restart holds Accept
+
 	changeCh     chan struct{}
 	shutdownCh   chan struct{}
 	shutdownOnce sync.Once
@@ -135,6 +138,7 @@ func (s *Server) Serve(ln net.Listener) error {
 			}
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() {
+				s.acceptPaused() // a restart stopped Accept; wait for it
 				continue
 			}
 			return err
@@ -446,6 +450,7 @@ func (s *Server) startPaneWithLocked(id, sessionID string, spec paneSpec, extra 
 		Launch:    extra.Launch,
 		CreatedAt: extra.CreatedAt,
 		Name:      extra.Name,
+		Replay:    extra.Replay,
 	})
 	if err != nil {
 		return nil, err

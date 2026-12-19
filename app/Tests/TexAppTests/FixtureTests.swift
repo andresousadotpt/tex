@@ -115,6 +115,7 @@ final class FixtureTests: XCTestCase {
             case "status": return Req.status()
             case "subscribe": return Req.subscribe()
             case "shutdown": return Req.shutdown(discard: f["discard"] as? Bool ?? false)
+            case "restart": return Req.restart(binary: f["binary"] as? String)
             case "agent_report": return Req.agentReport(pane, agent: f["agent"] as? String ?? "",
                                                         sessionID: f["agent_session_id"] as? String ?? "",
                                                         cwd: f["cwd"] as? String ?? "")

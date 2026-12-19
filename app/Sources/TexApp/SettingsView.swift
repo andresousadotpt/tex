@@ -52,7 +52,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, texd, appearance, terminal, shortcuts, notifications
+    case general, texd, appearance, terminal, shortcuts, integrations, notifications
     static let show = Notification.Name("TexSettingsShowPage")
     static var pending: SettingsPage?
     var id: String { rawValue }
@@ -64,6 +64,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: return "Appearance"
         case .terminal: return "Terminal"
         case .shortcuts: return "Shortcuts"
+        case .integrations: return "Integrations"
         case .notifications: return "Notifications"
         }
     }
@@ -86,6 +87,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .notifications: return ["program activity", "alerts", "banner", "dock", "badge", "sound", "bell", "done",
                                      "finished", "attention", "error", "exit", "activity", "sidebar", "agents"]
         case .shortcuts: return ["keys", "keyboard", "bindings", "hotkeys"] + ShortcutStore.shared.actions.map(\.title)
+        case .integrations: return ["agents", "coding agents", "claude", "claude code", "codex", "opencode", "hooks", "resume", "restart",
+                                    "reboot", "conversation", "session"]
         }
     }
 
@@ -143,6 +146,7 @@ struct SettingsView: View {
                     case .appearance: AppearancePage()
                     case .terminal: TerminalPage()
                     case .shortcuts: ShortcutsPage()
+                    case .integrations: IntegrationsPage()
                     case .notifications: NotificationsPage()
                     }
                 }
@@ -263,6 +267,8 @@ private struct PageIcon: View {
                 Text(">_").font(.custom("JetBrains Mono", size: size * 0.45).bold()).foregroundStyle(Color.texSecondary)
             case .shortcuts:
                 Image(systemName: "command").font(.system(size: size * 0.55)).foregroundStyle(Color.texSecondary)
+            case .integrations:
+                Image(systemName: "puzzlepiece.extension").font(.system(size: size * 0.5)).foregroundStyle(Color.texSecondary)
             case .notifications:
                 Image(systemName: "bell").font(.system(size: size * 0.55)).foregroundStyle(Color.texSecondary)
             }
@@ -503,7 +509,7 @@ private struct TexdPage: View {
                 SettingsRow(title: "Sessions", height: 38) { value(model.isConnected ? "\(model.sessions.count)" : "—") }
                 SettingsRow(title: "Panes", height: 38) { value(panesText) }
             }
-            Footnote("Shells keep running when you quit Tex. Stopping texd ends every pane.")
+            Footnote("Shells keep running when you quit Tex or restart texd. Stopping texd ends them; they come back with their output when it starts again.")
         }
     }
 
@@ -602,13 +608,29 @@ enum DaemonActions {
         AppModel.shared.shutdownDaemon {}
     }
 
+    /// Restarts texd in place from this version of Tex: every pane keeps running
+    /// (PROTOCOL.md "Restarting texd"). Shared by Settings and the menu bar extra.
     static func confirmRestart() {
-        guard confirm("Restart texd?", "Restart texd",
-                      "\(panesPhrase) will be stopped, then texd starts again with no sessions.") else { return }
+        NSApp.activate()
+        let a = NSAlert()
+        a.icon = Logo.appIcon
+        a.messageText = "Restart texd?"
+        a.informativeText = "Every shell and program keeps running, with its output. "
+            + "texd reloads from this version of Tex."
+        a.addButton(withTitle: "Restart texd")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
         let model = AppModel.shared
-        model.shutdownDaemon {
-            // Give the old daemon a moment to remove its socket before reconnecting.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.startDaemon() }
+        model.restartDaemon { reason in
+            guard let reason else { return }
+            // Nothing changed. Offer the old way, which ends the panes' programs.
+            guard confirm("texd can’t restart in place", "Stop and Start texd",
+                          "\(reason)\n\nStop and start it instead? The programs running in "
+                          + "\(panesPhrase.lowercased()) end.") else { return }
+            model.shutdownDaemon {
+                // Give the old daemon a moment to remove its socket before reconnecting.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.startDaemon() }
+            }
         }
     }
 }
@@ -861,42 +883,7 @@ private struct GeneralPage: View {
             SectionTitle("Privacy").padding(.top, 6)
             SettingsGroup { FullDiskAccessRow() }
             Footnote("Commands in your shells ask macOS for access as Tex. Tex never reads your files itself.")
-            SectionTitle("Agents").padding(.top, 6)
-            SettingsGroup { ClaudeResumeRow() }
-            Footnote("Adds a hook to Claude Code’s settings.json that tells texd which conversation runs in each tab. Tabs and splits always come back after texd restarts.")
         }
-    }
-}
-
-/// Settings › General › Agents: install Claude Code's SessionStart hook so texd can resume
-/// Claude sessions in their tabs after a restart (`ClaudeHook`, PROTOCOL.md "Saving and restoring").
-private struct ClaudeResumeRow: View {
-    @State private var installed = ClaudeHook.isInstalled()
-    @State private var busy = false
-    @State private var error: String?
-
-    var body: some View {
-        SettingsRow(title: "Resume Claude Code after a restart",
-                    subtitle: error ?? "After a reboot or a texd restart, Claude Code comes back in its tab, in the same conversation.") {
-            Toggle("", isOn: isOn).toggleStyle(TexToggleStyle())
-                .disabled(busy).opacity(busy ? 0.5 : 1)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if !busy { installed = ClaudeHook.isInstalled() }
-        }
-    }
-
-    private var isOn: Binding<Bool> {
-        Binding(get: { installed },
-                set: { on in
-                    busy = true
-                    error = nil
-                    ClaudeHook.set(installed: on) { failure in
-                        busy = false
-                        error = failure.map { "Couldn’t change Claude Code’s settings: \($0)" }
-                        installed = ClaudeHook.isInstalled()
-                    }
-                })
     }
 }
 
@@ -1061,6 +1048,85 @@ private struct FullDiskAccessRow: View {
         case .notGranted: return .texAccent
         case .unknown: return .texMuted
         }
+    }
+}
+
+// MARK: - integrations
+
+/// Settings › Integrations, laid out like Rex's: the agents tex integrates with, and one
+/// switch that installs their session hooks (`AgentIntegrations`). On by default.
+private struct IntegrationsPage: View {
+    @State private var enabled = AgentIntegrations.isEnabled()
+    @State private var busy = false
+    @State private var error: String?
+    @State private var refresh = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Coding Agents")
+            SettingsGroup {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        ForEach(AgentIntegrations.supported, id: \.displayName) { agent in
+                            AgentBadge(agent: agent).help(agent.displayName)
+                        }
+                    }
+                    .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, -4)
+                    SettingsRow(title: "Integrate with available agents",
+                                subtitle: "Installs session hooks for supported agents.") {
+                        Toggle("", isOn: toggle).toggleStyle(TexToggleStyle())
+                            .disabled(busy).opacity(busy ? 0.5 : 1)
+                    }
+                }
+            }
+            if let error {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.texAccent)
+                    Text("Couldn’t update coding agents: \(error)").foregroundStyle(Color.texSecondary)
+                }
+                .font(.system(size: 11.5))
+            }
+            Footnote("Lets Claude Code, Codex and opencode come back in their tabs, in the same conversation, after texd restarts or the Mac reboots. Changes apply to new agent sessions. Codex asks you to trust the hook once: run /hooks in Codex.")
+            SectionTitle("Status").padding(.top, 6)
+            SettingsGroup {
+                ForEach(AgentIntegrations.supported, id: \.displayName) { agent in
+                    SettingsRow(title: agent.displayName, subtitle: statusText(agent)) {
+                        Circle().fill(statusColor(agent)).frame(width: 7, height: 7)
+                    }
+                }
+            }
+            .id(refresh)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh += 1
+        }
+    }
+
+    private var toggle: Binding<Bool> {
+        Binding(get: { enabled },
+                set: { on in
+                    enabled = on
+                    busy = true
+                    error = nil
+                    AgentIntegrations.setEnabled(on) { failure in
+                        busy = false
+                        error = failure
+                        refresh += 1
+                    }
+                })
+    }
+
+    private func statusText(_ agent: Agent) -> String {
+        if AgentIntegrations.isInstalled(agent) {
+            return agent == .codex ? "Installed. Trust it once with /hooks in Codex." : "Installed. Sessions started from now on come back after a restart."
+        }
+        if !AgentIntegrations.isAvailable(agent) { return "Not found on this Mac." }
+        return enabled ? "Not installed yet." : "Off."
+    }
+
+    private func statusColor(_ agent: Agent) -> Color {
+        if AgentIntegrations.isInstalled(agent) { return .texGreen }
+        return AgentIntegrations.isAvailable(agent) && enabled ? .texAccent : .texMuted
     }
 }
 

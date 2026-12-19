@@ -46,14 +46,19 @@ type Rule struct {
 	Program string
 	// IsSession reports whether id looks like one of the agent's session ids.
 	IsSession func(id string) bool
-	// ResumeArgs are the arguments that resume session id.
-	ResumeArgs func(id string) []string
+	// Resume returns the arguments (after the program) that resume session
+	// id with the kept flags.
+	Resume func(id string, flags []string) []string
 	// Keep lists the flags that come back after a restart, and whether each
 	// takes values (-1 = any number of values up to the next flag).
 	Keep map[string]int
-	// Refuse lists flags that make a run one that can't be resumed, such as
-	// print mode.
-	Refuse []string
+	// Drop lists flags that don't come back but take values, so their values
+	// aren't read as positionals.
+	Drop map[string]int
+	// OneShot reports whether a run answers and quits (`claude -p`,
+	// `codex exec`), given the agent's arguments and the first positional
+	// argument. Such a run has hooks too, but nothing to resume.
+	OneShot func(args []string, first string) bool
 	// KeepEnv lists the environment variables that come back.
 	KeepEnv []string
 }
@@ -63,10 +68,10 @@ var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 // Rules are the agents tex can resume.
 var Rules = map[string]*Rule{
 	"claude": {
-		Name:       "claude",
-		Program:    "claude",
-		IsSession:  uuidRE.MatchString,
-		ResumeArgs: func(id string) []string { return []string{"--resume", id} },
+		Name:      "claude",
+		Program:   "claude",
+		IsSession: uuidRE.MatchString,
+		Resume:    func(id string, flags []string) []string { return append([]string{"--resume", id}, flags...) },
 		Keep: map[string]int{
 			"--model":                              1,
 			"--permission-mode":                    1,
@@ -90,9 +95,89 @@ var Rules = map[string]*Rule{
 			"--no-chrome":                          0,
 			"--verbose":                            0,
 		},
-		Refuse:  []string{"-p", "--print"},
+		OneShot: func(args []string, _ string) bool { return hasFlag(args, "-p", "--print") },
 		KeepEnv: []string{"CLAUDE_CONFIG_DIR"},
 	},
+	// Codex: `codex resume [flags] <id>`. Its SessionStart hook is in
+	// $CODEX_HOME/hooks.json. The id is a UUIDv7.
+	"codex": {
+		Name:      "codex",
+		Program:   "codex",
+		IsSession: uuidRE.MatchString,
+		Resume: func(id string, flags []string) []string {
+			return append(append([]string{"resume"}, flags...), id)
+		},
+		Keep: map[string]int{
+			"-c": 1, "--config": 1, "--enable": 1, "--disable": 1,
+			"-m": 1, "--model": 1, "-p": 1, "--profile": 1,
+			"-s": 1, "--sandbox": 1, "-a": 1, "--ask-for-approval": 1,
+			"--dangerously-bypass-approvals-and-sandbox": 0, "--yolo": 0, "--full-auto": 0,
+			"--approve-for-me": 0, "--search": 0, "--oss": 0, "--local-provider": 1,
+			"--add-dir": 1, "--no-alt-screen": 0, "--no-daemon": 0,
+		},
+		Drop: map[string]int{
+			"-C": 1, "--cd": 1, "--remote": 1, "--remote-auth-token-env": 1, "-i": -1, "--image": -1,
+		},
+		// Everything but the interactive TUI (`codex`, `codex resume`, `codex fork`).
+		OneShot: func(_ []string, first string) bool { return codexCommands[first] },
+		KeepEnv: []string{"CODEX_HOME"},
+	},
+}
+
+// opencodeID matches opencode's session ids ("ses_" + 12 hex + 14 base62).
+var opencodeID = regexp.MustCompile(`^ses_[0-9A-Za-z]{8,64}$`)
+
+func init() {
+	// opencode 2: `opencode -s <id> [flags]`. Its TUI plugin (installed by
+	// `tex integrations install opencode`) reports the session shown in the TUI.
+	Rules["opencode"] = &Rule{
+		Name:      "opencode",
+		Program:   "opencode",
+		IsSession: opencodeID.MatchString,
+		Resume:    func(id string, flags []string) []string { return append([]string{"-s", id}, flags...) },
+		Keep: map[string]int{
+			"--auto": 0, "--standalone": 0, "--server": 1, "--yolo": 0, "--dangerously-skip-permissions": 0,
+			"-m": 1, "--model": 1, "--agent": 1, // opencode 1
+		},
+		Drop: map[string]int{
+			"-s": 1, "--session": 1, "-p": 1, "--prompt": 1, "--log-level": 1, "--completions": 1,
+		},
+		// Every subcommand: the TUI is `opencode [dir]`.
+		OneShot: func(_ []string, first string) bool { return opencodeCommands[first] },
+		KeepEnv: []string{"OPENCODE_CONFIG_DIR"},
+	}
+}
+
+// opencodeCommands are opencode's subcommands; none runs the TUI.
+var opencodeCommands = map[string]bool{
+	"upgrade": true, "update": true, "uninstall": true, "acp": true, "api": true, "debug": true,
+	"auth": true, "mcp": true, "plugin": true, "models": true, "stats": true, "mini": true,
+	"run": true, "session": true, "service": true, "reload": true, "machine": true, "pair": true,
+	"serve": true, "attach": true, "web": true, "export": true, "import": true, "github": true,
+	"agent": true,
+}
+
+// codexCommands are codex's subcommands that don't run the interactive TUI.
+var codexCommands = map[string]bool{
+	"exec": true, "e": true, "review": true, "login": true, "logout": true, "mcp": true,
+	"plugin": true, "app-server": true, "remote-control": true, "app": true, "agents": true,
+	"completion": true, "update": true, "doctor": true, "sandbox": true, "debug": true,
+	"apply": true, "a": true, "queue": true, "archive": true, "delete": true,
+	"migrate-rollouts": true, "unarchive": true, "cloud": true, "exec-server": true,
+	"features": true, "help": true, "mcp-server": true,
+}
+
+func hasFlag(args []string, names ...string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		name, _, _ := strings.Cut(a, "=")
+		if slices.Contains(names, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrNotResumable means the agent runs in a mode that can't be resumed.
@@ -131,21 +216,28 @@ func (r *Rule) Command(program, id string, args []string) ([]string, error) {
 	if !r.IsSession(id) {
 		return nil, fmt.Errorf("%q is not a %s session id", id, r.Name)
 	}
-	cmd := append([]string{program}, r.ResumeArgs(id)...)
+	var flags []string
+	first := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
 			break
 		}
+		if !strings.HasPrefix(a, "-") {
+			if first == "" {
+				first = a
+			}
+			continue // positionals: a prompt, a subcommand, an old session id
+		}
 		name, _, hasValue := strings.Cut(a, "=")
-		if slices.Contains(r.Refuse, name) {
-			return nil, ErrNotResumable
-		}
 		n, keep := r.Keep[name]
-		if !strings.HasPrefix(a, "-") || !keep {
-			continue // positionals (a prompt) and flags the rule doesn't name
+		if !keep {
+			// A flag the rule doesn't name. Its values are skipped if the rule
+			// knows it takes some; otherwise they read as positionals.
+			n = r.Drop[name]
+		} else {
+			flags = append(flags, a)
 		}
-		cmd = append(cmd, a)
 		if hasValue || n == 0 {
 			continue
 		}
@@ -154,10 +246,15 @@ func (r *Rule) Command(program, id string, args []string) ([]string, error) {
 				break
 			}
 			i++
-			cmd = append(cmd, args[i])
+			if keep {
+				flags = append(flags, args[i])
+			}
 		}
 	}
-	return cmd, nil
+	if r.OneShot != nil && r.OneShot(args, first) {
+		return nil, ErrNotResumable
+	}
+	return append([]string{program}, r.Resume(id, flags)...), nil
 }
 
 // Env picks the variables the rule keeps from env, sorted by the rule's order.

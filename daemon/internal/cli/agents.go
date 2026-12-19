@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
-	"tex/internal/claudehook"
+	"tex/internal/agenthook"
 	"tex/internal/client"
 	"tex/internal/proto"
 )
@@ -30,7 +31,7 @@ func newInternal() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(report)
+	cmd.AddCommand(report, newHandoffVersion())
 	return cmd
 }
 
@@ -66,15 +67,16 @@ func newIntegrations() *cobra.Command {
 		Use:   "integrations",
 		Short: "Let coding agents come back in their panes after a restart",
 		Long: "tex can start a coding agent again in its pane, in the same conversation, after the daemon\n" +
-			"restarts (for example after a reboot). The agent tells tex its session id with a hook.\n" +
-			"Supported: claude (Claude Code, a SessionStart hook in its settings.json).",
+			"restarts (for example after a reboot). The agent tells tex its session id with a SessionStart hook.\n" +
+			"Supported: claude (Claude Code, settings.json), codex (Codex, hooks.json) and opencode (a TUI plugin).",
 		Args: cobra.NoArgs,
 	}
 	target := func(args []string) (string, error) {
-		if args[0] != "claude" {
-			return "", fmt.Errorf("unknown agent %q (supported: claude)", args[0])
+		t, ok := agenthook.Targets[args[0]]
+		if !ok {
+			return "", fmt.Errorf("unknown agent %q (supported: %s)", args[0], strings.Join(agenthook.Names(), ", "))
 		}
-		return claudehook.SettingsPath()
+		return t.Path()
 	}
 	status := &cobra.Command{
 		Use:   "status <agent>",
@@ -85,7 +87,7 @@ func newIntegrations() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ok, err := claudehook.Installed(path)
+			ok, err := agenthook.Installed(args[0], path)
 			if err != nil {
 				return err
 			}
@@ -109,12 +111,15 @@ func newIntegrations() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			changed, err := claudehook.Install(path)
+			changed, err := agenthook.Install(args[0], path)
 			if err != nil {
 				return err
 			}
 			if changed {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s: installed in %s. Sessions started from now on can be resumed.\n", args[0], path)
+				if note := agenthook.Targets[args[0]].Note; note != "" {
+					fmt.Fprintln(cmd.OutOrStdout(), note)
+				}
 			} else {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s: already installed in %s\n", args[0], path)
 			}
@@ -130,7 +135,7 @@ func newIntegrations() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			changed, err := claudehook.Uninstall(path)
+			changed, err := agenthook.Uninstall(args[0], path)
 			if err != nil {
 				return err
 			}

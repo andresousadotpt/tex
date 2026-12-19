@@ -68,6 +68,10 @@ type Config struct {
 	// CreatedAt and Name restore a saved pane; zero values mean now and none.
 	CreatedAt time.Time
 	Name      string
+	// Replay is terminal output (a saved screen, see SavedScreen) written to
+	// the terminal before the program starts, so a restored pane shows what
+	// it showed before.
+	Replay []byte
 }
 
 type sub struct {
@@ -85,11 +89,25 @@ type Pane struct {
 	cfg   Config
 	theme screen.Theme
 	ptmx  *os.File
-	cmd   *exec.Cmd
+	fd    int // ptmx's descriptor, for select and for a handoff
 	pid   int
+	// wait blocks until the process exits and returns its exit code; nil
+	// for a pane adopted after its process had already exited.
+	wait func() int
+
+	// The reader waits for the pty with select(2) on ptmx and wakeR, so a
+	// handoff can park it between reads (see Freeze). Closing wakeW (Close)
+	// wakes it for good.
+	wakeR, wakeW *os.File
+	wakeFd       int
+	parked       chan struct{}
+	resume       chan struct{}
+	flushReq     chan chan struct{}
+	frozenReader bool // Freeze parked a running reader
 
 	mu           sync.Mutex // guards everything below plus the native handles
 	closed       bool
+	replaying    bool // writing saved output: drop the terminal's replies
 	term         *ghostty.Terminal
 	rd           *screen.Reader
 	enc          *ghostty.KeyEncoder
@@ -121,6 +139,59 @@ type Pane struct {
 
 // Start spawns cfg.Command in a new pty.
 func Start(cfg Config) (*Pane, error) {
+	p, err := newPane(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if len(cfg.Replay) > 0 {
+		p.replay(cfg.Replay)
+		p.replay([]byte("\r\n")) // the program starts on a fresh line below
+	}
+	cfg = p.cfg
+
+	argv := cfg.Command
+	if len(cfg.Launch) > 0 {
+		argv = cfg.Launch
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = cfg.Cwd
+	cmd.Env = cfg.Env
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{
+		Cols: uint16(cfg.Cols), Rows: uint16(cfg.Rows),
+		X: uint16(cfg.Cols * cellW), Y: uint16(cfg.Rows * cellH),
+	})
+	if err != nil {
+		p.freeNative()
+		return nil, fmt.Errorf("pane: start %q: %w", argv[0], err)
+	}
+	p.pid = cmd.Process.Pid
+	p.wait = func() int {
+		_ = cmd.Wait()
+		return exitCode(cmd.ProcessState)
+	}
+	if err := p.run(ptmx); err != nil {
+		_ = syscall.Kill(-p.pid, syscall.SIGHUP)
+		_ = ptmx.Close()
+		p.freeNative()
+		go func() { _ = cmd.Wait() }()
+		return nil, err
+	}
+	return p, nil
+}
+
+// exitCode is a process's exit code, or 128+signal if a signal ended it.
+func exitCode(st *os.ProcessState) int {
+	if st == nil {
+		return -1
+	}
+	if ws, ok := st.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return st.ExitCode()
+}
+
+// newPane sets up everything but the pty and the process.
+func newPane(cfg Config) (*Pane, error) {
 	if len(cfg.Command) == 0 {
 		return nil, errors.New("pane: empty command")
 	}
@@ -149,6 +220,9 @@ func Start(cfg Config) (*Pane, error) {
 		kick:         make(chan struct{}, 1),
 		done:         make(chan struct{}),
 		readDone:     make(chan struct{}),
+		parked:       make(chan struct{}),
+		resume:       make(chan struct{}),
+		flushReq:     make(chan chan struct{}),
 	}
 
 	term, err := ghostty.NewTerminal(
@@ -183,28 +257,25 @@ func Start(cfg Config) (*Pane, error) {
 		p.CreatedAt = cfg.CreatedAt
 	}
 
-	argv := cfg.Command
-	if len(cfg.Launch) > 0 {
-		argv = cfg.Launch
-	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = cfg.Cwd
-	cmd.Env = cfg.Env
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{
-		Cols: uint16(cfg.Cols), Rows: uint16(cfg.Rows),
-		X: uint16(cfg.Cols * cellW), Y: uint16(cfg.Rows * cellH),
-	})
-	if err != nil {
-		p.freeNative()
-		return nil, fmt.Errorf("pane: start %q: %w", argv[0], err)
-	}
-	p.ptmx, p.cmd, p.pid = ptmx, cmd, cmd.Process.Pid
+	return p, nil
+}
 
+// run takes over ptmx and starts the pane's goroutines.
+func (p *Pane) run(ptmx *os.File) error {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("pane: wake pipe: %w", err)
+	}
+	p.ptmx, p.wakeR, p.wakeW = ptmx, r, w
+	p.fd = int(ptmx.Fd())
+	p.wakeFd = int(r.Fd())
 	go p.readLoop()
 	go p.writeLoop()
 	go p.coalesceLoop()
-	go p.waitLoop()
-	return p, nil
+	if p.wait != nil {
+		go p.waitLoop()
+	}
+	return nil
 }
 
 func (p *Pane) freeNative() {
@@ -223,6 +294,22 @@ func (p *Pane) readLoop() {
 	defer close(p.readDone)
 	buf := make([]byte, 64*1024)
 	for {
+		switch p.waitReadable() {
+		case waitDone:
+			return
+		case waitPause:
+			select {
+			case p.parked <- struct{}{}:
+			case <-p.done:
+				return
+			}
+			select {
+			case <-p.resume:
+			case <-p.done:
+				return
+			}
+			continue
+		}
 		n, err := p.ptmx.Read(buf)
 		if n > 0 {
 			p.mu.Lock()
@@ -245,30 +332,31 @@ func (p *Pane) writeLoop() {
 	for {
 		select {
 		case b := <-p.writeCh:
-			if _, err := p.ptmx.Write(b); err != nil && !errors.Is(err, os.ErrClosed) {
-				log.Printf("pane %s: write: %v", p.ID, err)
+			p.writePty(b)
+		case ack := <-p.flushReq:
+			for drained := false; !drained; {
+				select {
+				case b := <-p.writeCh:
+					p.writePty(b)
+				default:
+					drained = true
+				}
 			}
+			close(ack)
 		case <-p.done:
 			return
 		}
 	}
 }
 
-func (p *Pane) waitLoop() {
-	err := p.cmd.Wait()
-	code := 0
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-				code = 128 + int(ws.Signal())
-			} else {
-				code = ee.ExitCode()
-			}
-		} else {
-			code = -1
-		}
+func (p *Pane) writePty(b []byte) {
+	if _, err := p.ptmx.Write(b); err != nil && !errors.Is(err, os.ErrClosed) {
+		log.Printf("pane %s: write: %v", p.ID, err)
 	}
+}
+
+func (p *Pane) waitLoop() {
+	code := p.wait()
 	// Let the reader drain whatever the program printed last. A background
 	// process can keep the slave open, so don't wait forever.
 	select {
@@ -430,6 +518,9 @@ func scrollbackOf(sb ghostty.Scrollbar) proto.Scrollback {
 // ---- terminal effects (run inside VTWrite, p.mu held) ----
 
 func (p *Pane) onWritePty(_ *ghostty.Terminal, data []byte) {
+	if p.replaying {
+		return
+	}
 	b := append([]byte(nil), data...)
 	select {
 	case p.writeCh <- b:
@@ -790,7 +881,12 @@ func (p *Pane) Kill() {
 func (p *Pane) Close() {
 	p.closeOnce.Do(func() {
 		close(p.done)
+		_ = p.wakeW.Close() // wakes a reader waiting in select
 		_ = p.ptmx.Close()
+		go func() {
+			<-p.readDone
+			_ = p.wakeR.Close()
+		}()
 		p.mu.Lock()
 		p.closed = true
 		p.freeNative()

@@ -136,6 +136,7 @@ func buildFixtures(t *testing.T) map[string]any {
 		"requests/subscribe":        proto.Request{Type: "subscribe", ID: id(12)},
 		"requests/shutdown":         proto.Request{Type: "shutdown", ID: id(13)},
 		"requests/shutdown_discard": proto.Request{Type: "shutdown", ID: id(21), Discard: true},
+		"requests/restart":          proto.Request{Type: "restart", ID: id(22), Binary: "/Applications/Tex.app/Contents/Helpers/tex"},
 		"requests/agent_report": proto.Request{Type: "agent_report", ID: id(20), PaneID: "p_91c2", Agent: "claude",
 			AgentSessionID: "7c1e0b52-93a4-4d1f-a6f0-2f4b8e1d9c33", Cwd: "/Users/me/repos/personal/tex"},
 

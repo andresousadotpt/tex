@@ -62,6 +62,10 @@ type savedPane struct {
 	Rows      int            `json:"rows"`
 	CreatedAt time.Time      `json:"created_at"`
 	Resume    *resume.Record `json:"resume,omitempty"`
+	// Screen is the pane's text and scrollback (VT text with styles, see
+	// pane.SavedScreen), saved only by the last save before the daemon stops
+	// or restarts. It holds pane contents: never log it.
+	Screen []byte `json:"screen,omitempty"`
 }
 
 // resumeEntry is a pane's resume record and what the daemon knows about its
@@ -183,9 +187,9 @@ func (s *Server) expireResumes(now time.Time) {
 
 // ---- saving ----
 
-// snapshotLocked builds what is saved: every listed session and pane.
-// Closed (hidden) items are left out.
-func (s *Server) snapshotLocked() savedState {
+// snapshotLocked builds what is saved: every listed session and pane, and
+// with screens their contents. Closed (hidden) items are left out.
+func (s *Server) snapshotLocked(screens bool) savedState {
 	st := savedState{Version: stateVersion, SavedAt: time.Now().UTC().Truncate(time.Second), Sessions: []savedSession{}}
 	for _, ss := range s.sessions {
 		out := savedSession{ID: ss.ID, Name: ss.Name, CreatedAt: ss.CreatedAt, Panes: []savedPane{}}
@@ -197,6 +201,9 @@ func (s *Server) snapshotLocked() savedState {
 			}
 			if e := s.resumes[p.ID]; e != nil {
 				sp.Resume = e.rec
+			}
+			if screens {
+				sp.Screen = p.SavedScreen()
 			}
 			out.Panes = append(out.Panes, sp)
 		}
@@ -236,7 +243,14 @@ func (s *Server) saveLoop() {
 }
 
 // save writes the state file atomically, unless saving has stopped.
-func (s *Server) save() {
+func (s *Server) save() { s.saveNow(false) }
+
+// saveNow is save; with screens it saves the panes' contents too, which only
+// the last save before stopping or restarting does (they are large).
+func (s *Server) saveNow(screens bool) {
+	if s.cfg.StatePath == "" {
+		return
+	}
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
 	s.mu.Lock()
@@ -244,7 +258,7 @@ func (s *Server) save() {
 		s.mu.Unlock()
 		return
 	}
-	st := s.snapshotLocked()
+	st := s.snapshotLocked(screens)
 	s.mu.Unlock()
 	if err := writeState(s.cfg.StatePath, st); err != nil {
 		log.Printf("saving sessions: %v", err)
@@ -259,7 +273,7 @@ func (s *Server) stopSaving(discard bool) {
 		return
 	}
 	if !discard {
-		s.save()
+		s.saveNow(true)
 	}
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
@@ -355,7 +369,7 @@ func (s *Server) Restore() error {
 				log.Printf("restoring pane %s: %v", sp.ID, err)
 				continue
 			}
-			p, err := s.startPaneWithLocked(sp.ID, ss.ID, spec, pane.Config{Launch: launch, CreatedAt: sp.CreatedAt, Name: sp.Name})
+			p, err := s.startPaneWithLocked(sp.ID, ss.ID, spec, pane.Config{Launch: launch, CreatedAt: sp.CreatedAt, Name: sp.Name, Replay: sp.Screen})
 			if err != nil {
 				log.Printf("restoring pane %s: %v", sp.ID, err)
 				continue

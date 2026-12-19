@@ -52,6 +52,9 @@ type Request struct {
 	AgentSessionID string `json:"agent_session_id,omitempty"`
 	// shutdown: delete the saved sessions instead of keeping them for the next start.
 	Discard bool `json:"discard,omitempty"`
+	// restart: the tex binary to run as the daemon from now on (absolute
+	// path; "" = the daemon's own executable).
+	Binary string `json:"binary,omitempty"`
 }
 
 // ThemeColors is the terminal theme a client sends with set_theme.

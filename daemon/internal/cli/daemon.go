@@ -30,10 +30,7 @@ func daemonize(socket string) error {
 		return err
 	}
 	logPath := proto.LogPath()
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		return err
-	}
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logf, err := openLog(logPath)
 	if err != nil {
 		return err
 	}
@@ -82,30 +79,83 @@ func daemonize(socket string) error {
 	}
 }
 
+// openLog opens the daemon log for appending. It is private to the user: the
+// log names sessions, panes and paths. A missing directory is created 0700,
+// and an existing log from an older version (0644) is tightened to 0600.
+func openLog(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o077 != 0 {
+		_ = f.Chmod(0o600)
+	}
+	return f, nil
+}
+
+// restoreState restores the saved sessions, unless the file could have been
+// written by someone else (it holds commands the daemon runs) or can't be
+// read. Either way the daemon then starts empty, with the file moved aside
+// rather than overwritten.
+func restoreState(srv *server.Server, statePath string) {
+	aside := ""
+	if err := server.CheckPrivateFile(statePath); err != nil {
+		log.Printf("not restoring saved sessions: %v", err)
+		aside = statePath + ".insecure"
+	} else if err := srv.Restore(); err != nil {
+		log.Printf("not restoring saved sessions: %v", err)
+		aside = statePath + ".unreadable"
+	}
+	if aside != "" {
+		if err := os.Rename(statePath, aside); err != nil {
+			log.Printf("moving %s aside: %v", statePath, err)
+		}
+	}
+}
+
 // runForeground is `tex daemon --foreground`: the daemon itself.
 func runForeground(socket string) error {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	log.SetPrefix(fmt.Sprintf("texd[%d] ", os.Getpid()))
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 
-	ln, err := server.Listen(socket)
-	if errors.Is(err, server.ErrAlreadyRunning) {
-		log.Printf("%v (socket %s)", err, socket)
-		return err
-	}
-	if err != nil {
-		return err
+	// A restart execs this program in place of the previous one and hands
+	// over the socket, the lock and every pane (PROTOCOL.md "Restarting texd").
+	var handoff *server.Handoff
+	var ln *server.Listener
+	var env []string
+	if fd := os.Getenv(server.HandoffEnv); fd != "" {
+		_ = os.Unsetenv(server.HandoffEnv)
+		h, hln, err := server.LoadHandoff(fd, socket)
+		if err != nil {
+			// The panes' ptys close as this process exits, which ends their
+			// programs; the previous program saved them to state.json.
+			log.Printf("can't take over from the previous program: %v", err)
+			return err
+		}
+		handoff, ln, env = h, hln, h.Env
+	} else {
+		l, err := server.Listen(socket)
+		if errors.Is(err, server.ErrAlreadyRunning) {
+			log.Printf("%v (socket %s)", err, socket)
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		ln = l
+		if os.Getenv("TEX_SKIP_LOGIN_ENV") == "" {
+			t0 := time.Now()
+			env = server.CaptureLoginEnv(3 * time.Second)
+			log.Printf("captured login environment (%d vars) in %v", len(env), time.Since(t0).Round(time.Millisecond))
+		} else {
+			env = os.Environ()
+		}
 	}
 	defer ln.Close()
-
-	var env []string
-	if os.Getenv("TEX_SKIP_LOGIN_ENV") == "" {
-		t0 := time.Now()
-		env = server.CaptureLoginEnv(3 * time.Second)
-		log.Printf("captured login environment (%d vars) in %v", len(env), time.Since(t0).Round(time.Millisecond))
-	} else {
-		env = os.Environ()
-	}
 
 	self, err := os.Executable()
 	if err != nil {
@@ -118,12 +168,10 @@ func runForeground(socket string) error {
 		StatePath:  statePath,
 		CLIPath:    self,
 	})
-	if err := srv.Restore(); err != nil {
-		// Start empty, but keep the file out of the way rather than overwrite it.
-		log.Printf("not restoring saved sessions: %v", err)
-		if err := os.Rename(statePath, statePath+".unreadable"); err != nil {
-			log.Printf("moving %s aside: %v", statePath, err)
-		}
+	if handoff != nil {
+		srv.Adopt(handoff)
+	} else {
+		restoreState(srv, statePath)
 	}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)

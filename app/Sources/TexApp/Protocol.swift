@@ -316,6 +316,13 @@ enum Req {
     static func shutdown(discard: Bool = false) -> Msg {
         discard ? ["type": "shutdown", "discard": true] : ["type": "shutdown"]
     }
+    /// Swaps texd's program for `binary` (nil = its own) without ending any pane
+    /// (PROTOCOL.md "Restarting texd").
+    static func restart(binary: String?) -> Msg {
+        var m: Msg = ["type": "restart"]
+        if let binary { m["binary"] = binary }
+        return m
+    }
     /// Sent by an agent's hook (`tex __internal agent-report`), never by the app.
     static func agentReport(_ pane: String, agent: String, sessionID: String, cwd: String) -> Msg {
         ["type": "agent_report", "pane_id": pane, "agent": agent, "agent_session_id": sessionID, "cwd": cwd]

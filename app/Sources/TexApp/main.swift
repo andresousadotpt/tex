@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusItem()
         model.start()
         Updater.shared.start()
+        AgentIntegrations.syncAtLaunch()
         let demo = ProcessInfo.processInfo.environment["TEX_UI_DEMO"]
         if demo == nil {
             ActivityNotifier.shared.reveal = { [weak self] id in self?.revealPane(id) }

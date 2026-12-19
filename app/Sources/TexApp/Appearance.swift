@@ -214,7 +214,8 @@ struct ResolvedColors {
         let glass = style == .glass
         switch style {
         case .classic: windowBG = c(t.windowBG)
-        case .glass: windowBG = c(t.windowBG).withAlphaComponent(0.45)
+        // Rex-dark: the blur shows through faintly, as in Rex's sidebar, without greying it.
+        case .glass: windowBG = c(t.windowBG).withAlphaComponent(0.86)
         case .blend: windowBG = c(t.windowBG).withAlphaComponent(0.7)
         }
         cardBG = glass ? c(t.cardBG).withAlphaComponent(0.62) : c(t.cardBG)

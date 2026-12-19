@@ -71,6 +71,10 @@ func (s *Server) dispatch(c *Conn, r *proto.Request) {
 	// are still reported, just without `re`.
 	fail := func(err error) { c.reply(errReply(r.ID, err)) }
 
+	if r.Type != "hello" && s.isRestarting() {
+		fail(errors.New("texd is restarting"))
+		return
+	}
 	switch r.Type {
 	case "hello":
 		c.reply(proto.HelloOK{
@@ -273,6 +277,15 @@ func (s *Server) dispatch(c *Conn, r *proto.Request) {
 			return
 		}
 		c.reply(ok(r.ID))
+
+	case "restart":
+		bin, err := s.checkRestart(r.Binary)
+		if err != nil {
+			fail(err)
+			return
+		}
+		c.reply(ok(r.ID))
+		go s.restart(bin)
 
 	case "shutdown":
 		c.reply(ok(r.ID))

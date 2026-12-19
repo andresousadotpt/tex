@@ -9,7 +9,11 @@ and update both sides together.
 - Unix domain socket, stream.
 - Path: `$TEX_SOCKET` if set, else `~/Library/Application Support/tex/tex.sock`.
   Directory mode `0700`, socket mode `0600`. The daemon refuses peers whose uid differs
-  from its own (`getpeereid`).
+  from its own (`getpeereid`). It refuses to start if the socket directory is a symlink
+  or is owned by another user, and tightens a looser directory mode to `0700`. It
+  replaces a stale socket left by a dead daemon, but never a file that isn't a socket.
+- The daemon log (`$TEX_LOG`, default `~/Library/Logs/tex/texd.log`) is mode `0600` in a
+  `0700` directory when the daemon creates them; an existing log is tightened to `0600`.
 - Framing: every message is a **4-byte big-endian unsigned length** followed by that many
   bytes of **UTF-8 JSON** (one object). Max frame 16 MiB.
 - Every object has a `"type"` string. Requests may carry `"id"` (integer, chosen by the
@@ -100,8 +104,9 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
 | `find_all` | `query` | `{"type":"find_results","query","results":[FindPaneMatch…]}` |
 | `set_theme` | `theme`: `{"fg","bg","cursor","palette":[16 × "#RRGGBB"]}` | `{"type":"ok"}`; every pane (and every pane created later) uses these terminal colours, and attached clients get a full `screen` event |
 | `subscribe` | – | `{"type":"ok"}`; afterwards the client receives `sessions` events on any change |
-| `agent_report` | `pane_id`, `agent` (`"claude"`), `agent_session_id`, `cwd` (absolute) | `{"type":"ok"}`; sent by an agent's hook, see "Saving and restoring" |
+| `agent_report` | `pane_id`, `agent` (`"claude"`, `"codex"`, `"opencode"`), `agent_session_id`, `cwd` (absolute) | `{"type":"ok"}`; sent by an agent's hook, see "Saving and restoring" |
 | `shutdown` | `discard?` | `{"type":"ok"}`, then the daemon saves its sessions (or, with `discard: true`, deletes the saved ones), SIGHUPs every pane and exits |
+| `restart` | `binary?` (absolute path of the tex binary to run; default: the daemon's own executable) | `{"type":"ok"}` once `binary` passed its check, then the daemon replaces its program in place and every pane keeps running; an error (and no change) if it can't. See "Restarting texd" |
 
 `new_session` defaults: `name` = a random `adjective-noun` pair such as `polished-savanna` (dedupe with `-2`, `-3`…),
 `cwd` = `$HOME`, `command` = `[$SHELL, "-l"]`, size 80×24.
@@ -233,13 +238,23 @@ FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
 - The daemon saves every listed session and pane to `state.json` next to the socket
   (mode `0600`, in the `0700` socket directory) within about 0.5 s of any change: ids,
   names, `created_at`, each pane's `cwd`, `command`, size, and its resume record. Closed
-  (hidden) items, screen contents and scrollback are not saved.
+  (hidden) items are not saved.
+- The last save before the daemon stops (`shutdown`, SIGTERM) or restarts also holds each
+  pane's screen and scrollback as text with colours and styles (`screen`, VT sequences,
+  base64; no modes or cursor). A restored pane shows it above the output of its new
+  process, which starts on a fresh line below. The saves while running leave it out,
+  so a daemon that crashes or is killed (SIGKILL) restores panes without their text.
 - At start, before it accepts connections, the daemon restores that file: every session
   and pane comes back with its old ids, names and order, as a new process running the
   pane's `command` in its last `cwd` (or `$HOME` if that is gone). Clients keyed by id,
   such as the app's split layouts, find their panes again. A pane that can't start is
   skipped. A file the daemon can't read is renamed `state.json.unreadable`, and the
-  daemon starts empty.
+  daemon starts empty. A file another user could have written or read (not a regular
+  file, a symlink, owned by another uid, or any group/other mode bit) is never restored,
+  because it holds commands the daemon runs: it is renamed `state.json.insecure`, and
+  the daemon starts empty.
+- Pane commands and resume records are saved as they are, so a secret passed on a
+  command line ends up in `state.json` (mode `0600`). Don't pass secrets that way.
 - `shutdown` saves one last time and then stops saving, so panes dying during shutdown
   don't change what is restored. SIGTERM (as at logout) does the same. `shutdown` with
   `discard: true` (`tex daemon stop --discard`) deletes the file instead. `kill_pane` and
@@ -247,21 +262,39 @@ FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
 
 **Agent resume.** A coding agent's hook tells the daemon which conversation runs in a
 pane, so a restart starts the agent again in the same conversation.
-- `tex integrations install claude` adds a `SessionStart` hook to Claude Code's
-  `settings.json`. In a tex pane it runs `$TEX_CLI __internal agent-report claude`, which
-  reads the hook's JSON (`session_id`, `cwd`) and sends `agent_report`. Outside tex it does
-  nothing. It never prints, because Claude Code shows a SessionStart hook's output to
-  the model.
+- `tex integrations install <agent>` adds a `SessionStart` hook for the agent: Claude Code's
+  `settings.json` (`$CLAUDE_CONFIG_DIR` or `~/.claude`), or Codex's `hooks.json` (`$CODEX_HOME`
+  or `~/.codex`). Both use the same format. For opencode 2 it writes a TUI plugin,
+  `plugins/tex/tui.ts` in its config dir (`$OPENCODE_CONFIG_DIR`, else
+  `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`). The plugin runs inside the `opencode`
+  process in the pane and reports the session the TUI shows whenever it changes (a session
+  exists once it has had a prompt). In a tex pane the hook runs
+  `$TEX_CLI __internal agent-report <agent>`, which reads the hook's JSON (`session_id`,
+  `cwd`) and sends `agent_report`. Outside tex it does nothing. It never prints, because
+  agents show a SessionStart hook's output to the model. Codex runs a new hook only after
+  the user trusts it once (`/hooks` in Codex). A Codex TUI attached to Codex's shared
+  background server may run hooks outside the pane; such a report fails the ancestry check
+  below and is dropped (`codex --no-daemon` avoids that).
 - The daemon doesn't take the report's word for the command. It takes the reporting
   process from the socket (`LOCAL_PEERPID`), walks up to the agent's process (`claude`,
   or a script named `claude` run by node/bun/deno), checks that the pane's process is
   one of its ancestors, and reads the agent's real argv and environment
-  (`kern.procargs2`). It builds `claude --resume <session id>` and adds back only the
-  flags on a fixed list (`--model`, `--permission-mode`, `--dangerously-skip-permissions`,
-  `--add-dir`, `--settings`, `--mcp-config`, …) plus `CLAUDE_CONFIG_DIR`. A prompt and
-  any other flags are dropped. The session id must be a UUID. A bare program name
+  (`kern.procargs2`). It builds the resume command from a fixed rule per agent and adds back
+  only the flags on the rule's list, plus one environment variable:
+  - claude: `claude --resume <id> [flags]`; flags such as `--model`, `--permission-mode`,
+    `--dangerously-skip-permissions`, `--add-dir`, `--settings`, `--mcp-config`;
+    `CLAUDE_CONFIG_DIR`. `-p`/`--print` runs are one-shot.
+  - codex: `codex resume [flags] <id>`; flags such as `-m`, `-p`/`--profile`, `-s`, `-a`,
+    `-c`, `--yolo`, `--dangerously-bypass-approvals-and-sandbox`, `--add-dir`, `--no-daemon`;
+    `CODEX_HOME`. Subcommands other than the TUI (`exec`, `review`, …) are one-shot.
+  - opencode: `opencode -s <id> [flags]`; flags `--auto`, `--standalone`, `--server`, `--yolo`,
+    `--dangerously-skip-permissions` (and opencode 1's `-m`, `--agent`); `OPENCODE_CONFIG_DIR`.
+    Every subcommand (`run`, `serve`, …) is one-shot. The id must look like `ses_…`.
+
+  A prompt, subcommands and any other flags are dropped. Claude and Codex session ids
+  must be UUIDs. A bare program name
   is replaced by its absolute path only if the agent's own `PATH` (absolute entries)
-  finds the running executable first. A print-mode run (`-p`) is accepted and ignored.
+  finds the running executable first. A one-shot run is accepted and ignored.
 - One record per pane: a newer report replaces it, except one from an agent started by
   the recorded agent (a nested run). A record is dropped 3 s after its agent's process
   exits, so quitting the agent stops it from coming back, while an agent killed at logout
@@ -273,6 +306,41 @@ pane, so a restart starts the agent again in the same conversation.
   agent exits. The pane still lists its original `command`. The restored record shows in
   `resume` until the agent reports again; if it never does, it is dropped after 2 min.
 - The daemon never logs commands or environments from records.
+
+### Restarting texd
+
+`restart` (`tex daemon restart`, the app's "Restart texd…") swaps the daemon's program,
+for example for the one an app update installed, without ending any pane.
+- Before it answers, the daemon resolves `binary` (symlinks followed), requires a regular
+  executable file, and runs `<binary> __internal handoff-version` (5 s limit,
+  `TEX_SPAWNED_BY=texd` set, so the app refuses to start if the path names it). The output
+  must be the handoff format this daemon writes (`1`). Otherwise the reply is an error and
+  nothing changes. A client that gets an error (or `unknown type restart` from an older
+  daemon) can fall back to `shutdown` and a new start, which ends the panes' processes.
+- Then the daemon stops accepting connections (the socket stays bound, so new
+  connections wait in its backlog), parks each pane's pty reader between two reads,
+  writes what is queued for each pty, and records each pane: its pty descriptor, pid,
+  status, names, title, cwd, size, and its screens as VT sequences that rebuild them
+  (scrollback, styles, modes, cursor; the alternate screen too while a full-screen
+  program shows it). It saves `state.json` with screens, closes every client connection,
+  and calls `execve` on `binary` with `daemon --foreground`, keeping open only the socket,
+  the lock file (so the `flock` stays held) and an unlinked `0600` handoff file in the
+  socket directory, whose descriptor it passes in `TEX_HANDOFF_FD`. While it does this,
+  requests are answered with the error "texd is restarting".
+- The pid doesn't change, so every pane process stays the daemon's child and its pty
+  stays open. The program's output during the swap waits in the pty, so none is lost.
+  The new program reads the handoff file, takes the socket and lock, rebuilds each pane
+  from its record, and starts accepting. Sessions, panes, ids, names, the closed stack
+  (with each item's remaining time), agent resume records and the theme carry over. The
+  new program keeps the login environment the old one captured.
+- Clients see their connection close and reconnect as after any disconnect; `hello`
+  reports the same `pid`, a new `started_at` and the new `daemon_version`.
+- If the exec fails, the daemon puts everything back and keeps running. If the new
+  program can't read the handoff, it exits, the panes' processes end, and the next start
+  restores `state.json` (with screens).
+- The socket directory, socket and lock keep their modes and owner, the peer uid check is
+  unchanged, and no other listener is opened. The handoff file holds pane contents and
+  the login environment; it is unlinked before the exec and never logged.
 
 ## Contract tests
 

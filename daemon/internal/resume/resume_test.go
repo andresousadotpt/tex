@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,47 @@ func TestClaudeCommand(t *testing.T) {
 	}
 	if _, err := r.Command("claude", "; rm -rf ~", nil); err == nil {
 		t.Error("a session id that isn't a UUID was accepted")
+	}
+}
+
+func TestCodexCommand(t *testing.T) {
+	r := Rules["codex"]
+	const id = "019a2f7e-5b1c-7d3e-9f40-6a8b2c1d0e57"
+	cases := []struct {
+		args []string
+		want []string
+	}{
+		{nil, []string{"codex", "resume", id}},
+		{[]string{"-m", "o3", "--yolo", "fix it"}, []string{"codex", "resume", "-m", "o3", "--yolo", id}},
+		{[]string{"resume", "--last", "-c", "model=x"}, []string{"codex", "resume", "-c", "model=x", id}},
+		{[]string{"fork", "0000", "-s", "read-only"}, []string{"codex", "resume", "-s", "read-only", id}},
+		{[]string{"-C", "/elsewhere", "--remote", "unix://", "-p", "work"}, []string{"codex", "resume", "-p", "work", id}},
+	}
+	for _, c := range cases {
+		got, err := r.Command("codex", id, c.args)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("Command(%q) = %q, %v; want %q", c.args, got, err, c.want)
+		}
+	}
+	for _, args := range [][]string{{"exec", "hi"}, {"e", "hi"}, {"-m", "o3", "review"}, {"--cd", "/x", "exec"}} {
+		if _, err := r.Command("codex", id, args); !errors.Is(err, ErrNotResumable) {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}
+
+func TestOpencodeCommand(t *testing.T) {
+	r := Rules["opencode"]
+	const id = "ses_0123456789abABCDEFGHIJ1234"
+	got, err := r.Command("/opt/homebrew/bin/opencode", id, []string{"--auto", "-s", "ses_old", "-p", "hi", "/some/dir"})
+	if err != nil || strings.Join(got, " ") != "/opt/homebrew/bin/opencode -s "+id+" --auto" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := r.Command("opencode", id, []string{"run", "hello"}); !errors.Is(err, ErrNotResumable) {
+		t.Fatalf("run: %v", err)
+	}
+	if _, err := r.Command("opencode", "ses; rm", nil); err == nil {
+		t.Fatal("bad id accepted")
 	}
 }
 

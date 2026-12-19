@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end check: starts a throwaway tex daemon, creates a session, checks that
-# the pane runs and exits, kills the session, and stops the daemon.
+# the pane runs and exits, kills the session, saves and restores sessions, restarts
+# the daemon in place, and stops it.
 #
 #   make e2e                    # uses build/tex (build it first: make daemon)
 #   TEX_BIN=/path/to/tex scripts/dev/e2e.sh
@@ -28,6 +29,8 @@ export TEX_LOG="$t/texd.log"
 export HOME="$t/home"
 export TEX_BIN="$bin"
 export TEX_SKIP_LOGIN_ENV=1   # don't capture the user's login-shell environment
+# The agent config dirs must follow the temp HOME, never the user's real ones.
+unset CLAUDE_CONFIG_DIR CODEX_HOME OPENCODE_CONFIG_DIR XDG_CONFIG_HOME
 mkdir -p "$HOME"
 
 # Guard: never run against the real socket (macOS sun_path is 104 bytes, keep it short).
@@ -130,6 +133,41 @@ restart_daemon --discard
 if [[ -e "$state" ]] && grep -q "$pane_id" "$state"; then fail "state.json kept the discarded pane"; fi
 if grep -q "$pane_id" <<<"$("$bin" ls -p)"; then fail "discarded pane came back"; fi
 "$bin" integrations uninstall claude >/dev/null || fail "integrations uninstall claude"
+
+step "codex hook goes into hooks.json"
+"$bin" integrations install codex >/dev/null || fail "integrations install codex"
+grep -q '__internal agent-report codex' "$HOME/.codex/hooks.json" || fail "no codex hook"
+"$bin" integrations uninstall codex >/dev/null || fail "integrations uninstall codex"
+if grep -q 'agent-report codex' "$HOME/.codex/hooks.json"; then fail "codex hook not removed"; fi
+
+step "opencode plugin goes into its config dir"
+"$bin" integrations install opencode >/dev/null || fail "integrations install opencode"
+oc_plugin="$HOME/.config/opencode/plugins/tex/tui.ts"
+grep -q '__internal agent-report opencode' "$oc_plugin" || fail "no opencode plugin"
+"$bin" integrations uninstall opencode >/dev/null || fail "integrations uninstall opencode"
+[[ ! -e "$oc_plugin" ]] || fail "opencode plugin not removed"
+
+step "restart in place keeps the pane's process"
+"$bin" new -d -s live -c "$t" -- /bin/sh -c "echo \$\$ > '$t/live.pid'; echo synthetic-before; exec sleep 60" >/dev/null \
+  || fail "tex new live"
+for _ in $(seq 1 50); do [[ -s "$t/live.pid" ]] && break; sleep 0.1; done
+live_pid="$(cat "$t/live.pid")"
+"$bin" daemon restart >/dev/null || fail "tex daemon restart"
+[[ "$(awk '$1 == "pid:" {print $2}' <<<"$("$bin" daemon status)")" == "$daemon_pid" ]] \
+  || fail "daemon pid changed across restart"
+kill -0 "$live_pid" 2>/dev/null || fail "pane process $live_pid died in the restart"
+grep -q '^live[[:space:]]' <<<"$("$bin" ls)" || fail "session live not listed after restart"
+[[ -z "$(find "$(dirname "$TEX_SOCKET")" -name '.handoff-*')" ]] || fail "handoff file left behind"
+[[ "$(stat -f %Lp "$TEX_SOCKET")" == 600 ]] || fail "socket is not 0600 after restart"
+
+step "stop saves the screen, start restores the pane"
+"$bin" daemon stop >/dev/null || fail "tex daemon stop"
+for _ in $(seq 1 50); do kill -0 "$daemon_pid" 2>/dev/null || break; sleep 0.1; done
+grep -q '"screen"' "$state" 2>/dev/null || fail "state.json has no screen after stop"
+"$bin" daemon
+daemon_pid="$(awk '$1 == "pid:" {print $2}' <<<"$("$bin" daemon status)")"
+[[ -n "$daemon_pid" ]] || fail "daemon did not start again"
+grep -q '^live[[:space:]]' <<<"$("$bin" ls)" || fail "session live not restored"
 
 step "stopping daemon"
 "$bin" daemon stop >/dev/null || fail "tex daemon stop"

@@ -1,10 +1,13 @@
-// Package claudehook adds tex's SessionStart hook to Claude Code's
-// settings.json, and removes it. The hook runs `tex __internal agent-report
-// claude` in tex panes, so the daemon can resume the session after a restart.
+// Package agenthook adds tex's SessionStart hook to a coding agent's hook
+// settings, and removes it. In tex panes the hook runs
+// `tex __internal agent-report <agent>`, so the daemon can resume the session
+// after a restart (PROTOCOL.md "Saving and restoring").
 //
+// Claude Code and Codex use the same hook format ({"hooks": {"SessionStart":
+// [{"hooks": [{"type": "command", …}]}]}}), in settings.json and hooks.json.
 // Edits keep the file's key order and indentation, and follow a symlinked
-// settings.json to the file it points at.
-package claudehook
+// file to the file it points at.
+package agenthook
 
 import (
 	"bytes"
@@ -14,31 +17,124 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
-// Marker identifies tex's hook in settings.json.
-const Marker = "__internal agent-report claude"
+// Target is one agent's hook file.
+type Target struct {
+	// Agent is the name used in agent_report ("claude").
+	Agent string
+	// Name is what people call it ("Claude Code").
+	Name string
+	// Path returns the file that holds the agent's hooks.
+	Path func() (string, error)
+	// Note is shown after installing, if set.
+	Note string
+	// Plugin, when set, is the whole content of a file tex owns at Path
+	// (opencode's TUI plugin), instead of an entry in a shared hook file.
+	Plugin string
+}
 
-// Command is the hook command. It does nothing outside tex panes, and never
-// fails or prints, because Claude Code adds a SessionStart hook's output to
-// the conversation.
-const Command = `/bin/sh -c '[ -n "$TEX_PANE" ] && [ -x "$TEX_CLI" ] && "$TEX_CLI" ` + Marker + ` >/dev/null 2>&1; exit 0'`
+// Targets are the agents tex can install a hook for.
+var Targets = map[string]Target{
+	"claude": {Agent: "claude", Name: "Claude Code", Path: func() (string, error) {
+		return inConfigDir("CLAUDE_CONFIG_DIR", ".claude", "settings.json")
+	}},
+	"codex": {Agent: "codex", Name: "Codex", Path: func() (string, error) {
+		return inConfigDir("CODEX_HOME", ".codex", "hooks.json")
+	}, Note: "Codex asks you to trust new hooks: run /hooks in Codex once to allow it."},
+	"opencode": {Agent: "opencode", Name: "opencode", Path: func() (string, error) {
+		if d := os.Getenv("OPENCODE_CONFIG_DIR"); d != "" {
+			return filepath.Join(d, "plugins", "tex", "tui.ts"), nil
+		}
+		dir := os.Getenv("XDG_CONFIG_HOME")
+		if dir == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return "", err
+			}
+			dir = filepath.Join(home, ".config")
+		}
+		return filepath.Join(dir, "opencode", "plugins", "tex", "tui.ts"), nil
+	}, Plugin: opencodePlugin},
+}
 
-// SettingsPath returns Claude Code's user settings file.
-func SettingsPath() (string, error) {
-	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
-		return filepath.Join(d, "settings.json"), nil
+// opencodePlugin is an opencode 2 TUI plugin. It runs inside the opencode
+// process in the pane, so the report comes from a descendant of the pane, and
+// it reports the session the TUI shows whenever that changes (new session,
+// /new, switching tabs). It does nothing outside tex panes.
+const opencodePlugin = `// Installed by tex (` + "`tex integrations install opencode`" + `; remove with uninstall).
+// Tells the tex daemon which opencode session this tab shows, so a restart can
+// resume it: ` + "`$TEX_CLI __internal agent-report opencode`" + `.
+import { Plugin } from "@opencode/plugin/tui"
+import { spawn } from "node:child_process"
+
+export default Plugin.define({
+  id: "tex.agent-report",
+  setup(context) {
+    const cli = process.env.TEX_CLI
+    if (!cli || !process.env.TEX_PANE) return
+    let last
+    const tick = () => {
+      let route
+      try { route = context.ui.router.current() } catch { return }
+      if (!route || route.type !== "session" || !route.sessionID || route.sessionID === last) return
+      last = route.sessionID
+      try {
+        const child = spawn(cli, ["__internal", "agent-report", "opencode"], { stdio: ["pipe", "ignore", "ignore"] })
+        child.on("error", () => {})
+        child.stdin.on("error", () => {})
+        child.stdin.end(JSON.stringify({ session_id: last, cwd: process.cwd() }))
+      } catch {}
+    }
+    const timer = setInterval(tick, 1000)
+    tick()
+    return () => clearInterval(timer)
+  },
+})
+`
+
+// Names lists the targets' agent names, sorted.
+func Names() []string {
+	var out []string
+	for k := range Targets {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func inConfigDir(env, dir, file string) (string, error) {
+	if d := os.Getenv(env); d != "" {
+		return filepath.Join(d, file), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".claude", "settings.json"), nil
+	return filepath.Join(home, dir, file), nil
 }
 
-// Installed reports whether the settings file at path has tex's hook.
-func Installed(path string) (bool, error) {
+// Marker identifies tex's hook for agent in a hook file.
+func Marker(agent string) string { return "__internal agent-report " + agent }
+
+// Command is the hook command for agent. It does nothing outside tex panes,
+// and never fails or prints, because agents add a SessionStart hook's output
+// to the conversation.
+func Command(agent string) string {
+	return `/bin/sh -c '[ -n "$TEX_PANE" ] && [ -x "$TEX_CLI" ] && "$TEX_CLI" ` + Marker(agent) + ` >/dev/null 2>&1; exit 0'`
+}
+
+// Installed reports whether the hook file at path has tex's hook for agent.
+func Installed(agent, path string) (bool, error) {
+	if Targets[agent].Plugin != "" {
+		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil && string(b) == Targets[agent].Plugin, err
+	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -46,12 +142,22 @@ func Installed(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return bytes.Contains(b, []byte(Marker)), nil
+	return bytes.Contains(b, []byte(Marker(agent))), nil
 }
 
-// Install adds the hook to the file at path, creating it if needed. It
+// Install adds agent's hook to the file at path, creating it if needed. It
 // reports whether it changed anything.
-func Install(path string) (bool, error) {
+func Install(agent, path string) (bool, error) {
+	if p := Targets[agent].Plugin; p != "" {
+		if ok, _ := Installed(agent, path); ok {
+			return false, nil
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return false, err
+		}
+		return true, writeFile(path, []byte(p), 0o644)
+	}
+	marker := []byte(Marker(agent))
 	return edit(path, func(doc *object) (bool, error) {
 		hooks, err := doc.object("hooks")
 		if err != nil {
@@ -62,21 +168,40 @@ func Install(path string) (bool, error) {
 			return false, err
 		}
 		for _, g := range groups.items {
-			if g.raw != nil && bytes.Contains(g.raw, []byte(Marker)) {
+			if g.raw != nil && bytes.Contains(g.raw, marker) {
 				return false, nil
 			}
 		}
 		entry, _ := json.Marshal(map[string]any{
-			"hooks": []map[string]any{{"type": "command", "command": Command, "timeout": 5}},
+			"hooks": []map[string]any{{"type": "command", "command": Command(agent), "timeout": 5}},
 		})
 		groups.items = append(groups.items, value{raw: entry})
 		return true, nil
 	})
 }
 
-// Uninstall removes the hook from the file at path. It reports whether it
+// Uninstall removes agent's hook from the file at path. It reports whether it
 // changed anything.
-func Uninstall(path string) (bool, error) {
+func Uninstall(agent, path string) (bool, error) {
+	if Targets[agent].Plugin != "" {
+		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		// Only remove a file tex wrote (an edited copy still names the marker).
+		if !bytes.Contains(b, []byte(Marker(agent))) {
+			return false, fmt.Errorf("%s was not written by tex; not removing it", path)
+		}
+		if err := os.Remove(path); err != nil {
+			return false, err
+		}
+		_ = os.Remove(filepath.Dir(path)) // the plugin's own directory, if now empty
+		return true, nil
+	}
+	marker := []byte(Marker(agent))
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -92,7 +217,7 @@ func Uninstall(path string) (bool, error) {
 		kept := groups.arr.items[:0]
 		changed := false
 		for _, g := range groups.arr.items {
-			if g.raw != nil && bytes.Contains(g.raw, []byte(Marker)) {
+			if g.raw != nil && bytes.Contains(g.raw, marker) {
 				changed = true
 				continue
 			}
@@ -171,7 +296,7 @@ func indentOf(b []byte) string {
 }
 
 func writeFile(path string, b []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".settings-*.json")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tex-hooks-*.json")
 	if err != nil {
 		return err
 	}

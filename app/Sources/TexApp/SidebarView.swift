@@ -227,9 +227,15 @@ struct PaneRow: View {
             status
         }
         .padding(.leading, 7)
-        .padding(.trailing, 10)
+        .padding(.trailing, 12)
         .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.texRowSelected : Color.clear))
+        // Rex's selection: a pill with a hairline rim, not a filled box.
+        .background {
+            if selected {
+                Capsule().fill(Color.texRowSelected.opacity(0.7))
+                    .overlay(Capsule().strokeBorder(Color.texBorder, lineWidth: 1))
+            }
+        }
         // ⌘ held: the slot badge slides in from the right over the row's status, on a scrim
         // that fades out to the left so the title stays readable.
         .overlay(alignment: .trailing) {
@@ -247,7 +253,7 @@ struct PaneRow: View {
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(Capsule())
         .animation(.easeOut(duration: 0.18), value: badge)
         .padding(.horizontal, 8)
         .padding(.vertical, 1)

@@ -156,24 +156,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     @objc private func stopDaemon(_ sender: Any?) { DaemonActions.confirmStop() }
 
     /// After an app update the running texd is still the old version (by design, shells survive
-    /// updates). Restarting it spawns the daemon bundled with this app (existing stop/start path).
-    @objc private func restartDaemon(_ sender: Any?) {
-        NSApp.activate()
-        let a = NSAlert()
-        a.icon = Logo.appIcon
-        a.messageText = "Restart texd?"
-        let n = model.totalPanes
-        a.informativeText = "Restarting texd ends every running shell (\(n) pane\(n == 1 ? "" : "s")). "
-            + "texd then starts again from this version of Tex."
-        a.addButton(withTitle: "Restart texd").hasDestructiveAction = true
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let model = model
-        model.shutdownDaemon {
-            // Give the old daemon a moment to remove its socket before reconnecting.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.startDaemon() }
-        }
-    }
+    /// updates). Restarting swaps in the texd bundled with this app; every pane keeps running.
+    @objc private func restartDaemon(_ sender: Any?) { DaemonActions.confirmRestart() }
 
     static func dot(_ c: NSColor) -> NSImage {
         NSImage(size: NSSize(width: 10, height: 10), flipped: false) { r in

@@ -18,7 +18,7 @@ over a Unix socket.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/main.png" alt="Main window: panes grouped by session, live status, texd footer"><br><sub><b>Sessions sidebar.</b> Panes grouped by session, with live status: running, exit code, bell, port.</sub></td>
+    <td width="50%"><img src="docs/screenshots/main.png" alt="Main window: panes grouped by session with live status"><br><sub><b>Sessions sidebar.</b> Panes grouped by session, with live status: running, exit code, bell, port.</sub></td>
     <td width="50%"><img src="docs/screenshots/palette.png" alt="Command palette searching sessions, panes and actions"><br><sub><b>⌘K palette.</b> Jump to any session or pane, or run an action.</sub></td>
   </tr>
   <tr>

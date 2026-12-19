@@ -344,6 +344,9 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         ctx.saveGState()
         ctx.translateBy(x: x, y: baseline)
         ctx.scaleBy(x: 1, y: -1)
+        // The text matrix isn't part of the saved graphics state: don't inherit one another
+        // view left in a shared context (cacheDisplay snapshots draw every view into one).
+        ctx.textMatrix = .identity
         ctx.textPosition = .zero
         CTLineDraw(line, ctx)
         ctx.restoreGState()

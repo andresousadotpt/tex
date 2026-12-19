@@ -63,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         else if TexTheme.all.contains(where: { $0.id == part }) { Appearance.shared.theme = TexTheme.named(part) }
                     }
                     return
+                case "snapshot": Self.snapshotKeyWindow(named: arg); return
                 case "closeall": for wc in self.windows { wc.window?.close() }; return
                 case "quit": NSApp.terminate(nil); return
                 default: break
@@ -100,6 +101,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             delay += 1.0
         }
+    }
+
+    /// Demo step `snapshot:<name>`: the app draws its frontmost window into
+    /// `$TEX_SNAPSHOT_DIR/<name>.png` itself, so no Screen Recording permission (or prompt) is
+    /// needed. Rounded window corners are clipped transparent, like `screencapture -o`.
+    private static func snapshotKeyWindow(named name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["TEX_SNAPSHOT_DIR"], !name.isEmpty,
+              let w = NSApp.keyWindow ?? NSApp.orderedWindows.first(where: { $0.isVisible }),
+              let frame = w.contentView?.superview ?? w.contentView,
+              let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
+            NSLog("snapshot \(name): no window or TEX_SNAPSHOT_DIR"); return
+        }
+        frame.cacheDisplay(in: frame.bounds, to: rep)
+        let size = frame.bounds.size
+        let out = NSImage(size: size, flipped: false) { r in
+            NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10).addClip()
+            rep.draw(in: r)
+            return true
+        }
+        guard let tiff = out.tiffRepresentation, let bmp = NSBitmapImageRep(data: tiff),
+              let png = bmp.representation(using: .png, properties: [:]) else { return }
+        let url = URL(fileURLWithPath: dir).appendingPathComponent(name + ".png")
+        do { try png.write(to: url); NSLog("snapshot saved \(url.path)") }
+        catch { NSLog("snapshot \(name) failed: \(error)") }
     }
 
     private static func keyCode(_ ch: Character) -> UInt16 {

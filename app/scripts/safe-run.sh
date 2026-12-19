@@ -5,10 +5,13 @@
 #
 #   -t  run time before everything is torn down (default 20, max 60)
 #   -a  app binary (default: build/Tex.app/Contents/MacOS/Tex, else app/.build/debug/TexApp)
-#   -m  use app/scripts/mock_texd.py instead of the real daemon (build/tex)
+#   -m  use app/scripts/mock_texd.py instead of the real daemon (build/tex); with
+#       TEX_MOCK_EMPTY=1 the mock starts with no sessions (first-run screen)
 #   -s  window screenshots: at <sec> seconds save build/screens/<name>.png
 #   -g  guard check: launch with TEX_SPAWNED_BY set and expect the app to exit 64 at once
-#   env TEX_UI_DEMO is passed through (see main.swift runDemo).
+#   env TEX_UI_DEMO is passed through (see main.swift runDemo). Its `snapshot:<name>` step makes
+#   the app draw its own window to build/screens/<name>.png: no Screen Recording permission
+#   or prompt, unlike -s (screencapture), which is still needed for menus.
 #
 # Guarantees: refuses to start if an app instance is already running; leaves processes that
 # were already running (e.g. the owner's own texd on the real socket) alone and excludes them
@@ -73,6 +76,8 @@ export TEX_LOG="$RUN_DIR/texd.log"
 export TEX_BIN="$REPO/build/tex"
 # Dev runs never check for or install updates (Updater.swift).
 export TEX_NO_UPDATES=1
+export TEX_SNAPSHOT_DIR="$REPO/build/screens"
+mkdir -p "$TEX_SNAPSHOT_DIR"
 unset TEX_SPAWNED_BY
 (( GUARD )) && export TEX_SPAWNED_BY=safe-run-guard-check
 (( ${#TEX_SOCKET} < 100 )) || { echo "safe-run: socket path too long: $TEX_SOCKET" >&2; exit 1; }
@@ -80,7 +85,7 @@ echo "safe-run: app=$APP_BIN socket=$TEX_SOCKET timeout=${TIMEOUT}s"
 
 MOCK_PID=""
 if (( MOCK )); then
-  python3 "$REPO/app/scripts/mock_texd.py" --socket "$TEX_SOCKET" > "$RUN_DIR/mock.log" 2>&1 &
+  python3 "$REPO/app/scripts/mock_texd.py" --socket "$TEX_SOCKET" ${TEX_MOCK_EMPTY:+--empty} > "$RUN_DIR/mock.log" 2>&1 &
   MOCK_PID=$!
   for _ in $(seq 1 50); do [[ -S "$TEX_SOCKET" ]] && break; sleep 0.1; done
 fi

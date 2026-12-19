@@ -81,6 +81,29 @@ final class PaletteModel {
     }
 
     func items(model: AppModel, ui: WindowState) -> [PaletteItem] {
+        items(model: model, ui: ui, mode: NavState.of(ui).paletteMode)
+    }
+
+    /// ⌘P Go to Pane: panes only, grouped by session (the session of the best match first).
+    static func paneItems(_ sessions: [Session], query: String) -> [PaletteItem] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        var panes = sessions.flatMap { s in s.panes.map { ($0, s) } }
+        if !q.isEmpty {
+            panes = panes.compactMap { x in
+                score(q, "\(x.0.title.isEmpty ? x.0.titleParts.name : x.0.title) \(x.1.name)").map { (x, $0) }
+            }
+            .sorted { $0.1 > $1.1 }.map(\.0)
+        }
+        var order: [String] = [], groups: [String: [PaletteItem]] = [:]
+        for (p, s) in panes {
+            if groups[s.id] == nil { order.append(s.id) }
+            groups[s.id, default: []].append(.pane(p, s))
+        }
+        return order.flatMap { groups[$0] ?? [] }
+    }
+
+    func items(model: AppModel, ui: WindowState, mode: PaletteMode) -> [PaletteItem] {
+        if mode == .panes { return Self.paneItems(model.sessions, query: query) }
         let q = query.trimmingCharacters(in: .whitespaces)
         func ranked<T>(_ xs: [T], _ key: (T) -> String) -> [T] {
             if q.isEmpty { return xs }
@@ -120,7 +143,7 @@ struct PaletteView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Color.texMuted)
-                    TextField("", text: $pm.query, prompt: Text("Search sessions, panes, actions").foregroundStyle(Color.texFaint))
+                    TextField("", text: $pm.query, prompt: Text(paneMode ? "Go to pane" : "Search sessions, panes, actions").foregroundStyle(Color.texFaint))
                         .textFieldStyle(.plain)
                         .font(.system(size: 15))
                         .foregroundStyle(Color.texBright)
@@ -170,8 +193,16 @@ struct PaletteView: View {
             .shadow(color: .black.opacity(0.5), radius: 30, y: 12)
             .padding(.top, 110)
         }
-        .onAppear { DispatchQueue.main.async { fieldFocused = true } }
+        .onAppear {
+            // ⌘P asks for pane mode just before opening; ⌘K / ⇧⌘P always get the full palette.
+            let n = NavState.of(ui)
+            if !n.paletteModeRequested { n.paletteMode = .all }
+            n.paletteModeRequested = false
+            DispatchQueue.main.async { fieldFocused = true }
+        }
     }
+
+    private var paneMode: Bool { NavState.of(ui).paletteMode == .panes }
 
     private func hint(_ k: String, _ label: String) -> some View {
         HStack(spacing: 4) { Text(k); Text(label) }
@@ -180,6 +211,19 @@ struct PaletteView: View {
     private struct Section { var title: String; var rows: [(Int, PaletteItem)] }
 
     private func sections(_ items: [PaletteItem]) -> [Section] {
+        if paneMode {
+            // A tree: one section per session, in item order (indices stay contiguous).
+            var out: [Section] = []
+            for (i, it) in items.enumerated() {
+                guard case .pane(_, let s) = it else { continue }
+                if out.last?.title == s.name, case .pane(_, let prev)? = out.last?.rows.last?.1, prev.id == s.id {
+                    out[out.count - 1].rows.append((i, it))
+                } else {
+                    out.append(Section(title: s.name, rows: [(i, it)]))
+                }
+            }
+            return out
+        }
         var s: [Section] = [], p: [Section] = [], a: [Section] = []
         var ss: [(Int, PaletteItem)] = [], ps: [(Int, PaletteItem)] = [], acts: [(Int, PaletteItem)] = []
         for (i, it) in items.enumerated() {
@@ -252,7 +296,7 @@ struct PaletteView: View {
             }
             return c
         case .pane(let p, let s):
-            var c = s.name
+            var c = paneMode ? Fmt.tildePath(p.cwd) : s.name
             if let port = p.ports?.first { c += " · :\(port)" }
             if !p.isRunning { c += " · exited \(p.exitCode ?? 0)" }
             return c

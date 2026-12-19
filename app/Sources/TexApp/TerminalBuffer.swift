@@ -34,6 +34,8 @@ final class TerminalBuffer {
     var scrollOffset = 0
     var scrollTotal = 0
     var hasContent = false
+    /// The pane's find state while find is active on it.
+    var find: FindInfo?
 
     /// Applies an event; returns the set of rows that changed, or nil for "everything".
     func apply(_ ev: ScreenEvent, styles: [Int: ResolvedStyle]) -> IndexSet? {
@@ -41,6 +43,7 @@ final class TerminalBuffer {
         if ev.cols > 0, ev.rows > 0, ev.cols != cols || ev.rows != rows {
             cols = ev.cols; rows = ev.rows
             all = true
+            history.removeAll() // reflowed: absolute rows no longer line up
         }
         if let c = ev.colors {
             if let v = ColorCache.cg(c.fg), v != fg { fg = v; all = true }
@@ -69,8 +72,55 @@ final class TerminalBuffer {
             scrollOffset = sb.offset ?? 0
             scrollTotal = sb.total ?? 0
         }
+        if ev.find != find {
+            for seg in (find?.matches ?? []) + (ev.find?.matches ?? []) { dirty.insert(seg.y) }
+            find = ev.find
+        }
         hasContent = true
+        if recordsHistory { recordViewport() }
         return all ? nil : dirty
+    }
+
+    // MARK: row history (copy mode)
+
+    /// Text of rows seen while recording, by absolute row (`topRow + y`), so a copy-mode
+    /// selection can span more than the viewport. Only kept while `recordsHistory` is on.
+    private(set) var history: [Int: [String]] = [:]
+    static let historyLimit = 50_000
+    var recordsHistory = false {
+        didSet {
+            guard recordsHistory != oldValue else { return }
+            history.removeAll()
+            if recordsHistory && hasContent { recordViewport() }
+        }
+    }
+
+    /// Absolute index of viewport row 0 (0 = oldest scrollback line).
+    var topRow: Int { max(0, scrollTotal - scrollOffset) }
+    /// Scrollback plus screen rows.
+    var rowCount: Int { scrollTotal + rows }
+
+    /// One string per cell of viewport row `y`; "" marks the second cell of a wide grapheme.
+    func cells(_ y: Int) -> [String] {
+        guard y >= 0, y < lines.count else { return [] }
+        var out: [String] = []
+        for run in lines[y] {
+            for g in run.graphemes {
+                out.append(g)
+                if run.width > 1 { out.append(contentsOf: repeatElement("", count: run.width - 1)) }
+            }
+        }
+        return out
+    }
+
+    func recordViewport() {
+        let top = topRow
+        for y in 0..<min(rows, lines.count) { history[top + y] = cells(y) }
+        if history.count > Self.historyLimit {
+            // Drop the rows farthest from the viewport.
+            let keep = Set(history.keys.sorted { abs($0 - top) < abs($1 - top) }.prefix(Self.historyLimit * 3 / 4))
+            history = history.filter { keep.contains($0.key) }
+        }
     }
 
     /// Plain text of one row, wide cells padded so columns line up.
@@ -98,5 +148,15 @@ final class TerminalBuffer {
             }
         }
         return nil
+    }
+}
+
+
+extension TerminalBuffer: CopyTextSource {
+    var pageRows: Int { rows }
+    func rowCells(_ row: Int) -> [String]? {
+        let y = row - topRow
+        if y >= 0, y < rows, hasContent { return cells(y) }
+        return history[row]
     }
 }

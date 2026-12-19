@@ -88,7 +88,8 @@ struct KeyCombo: Codable, Hashable {
 }
 
 enum ShortcutGroup: String, CaseIterable {
-    case window = "Window", sessions = "Sessions", panes = "Panes", view = "View", app = "App"
+    case window = "Window", sessions = "Sessions", panes = "Panes", find = "Find", scrolling = "Scrolling"
+    case view = "View", app = "App"
     case textEditing = "Text editing"
 }
 
@@ -126,34 +127,96 @@ final class ShortcutStore {
         let cmd: NSEvent.ModifierFlags = .command
         func k(_ key: String, _ m: NSEvent.ModifierFlags = .command) -> KeyCombo { KeyCombo(key, m) }
         let left = KeyCombo.fn(NSLeftArrowFunctionKey), right = KeyCombo.fn(NSRightArrowFunctionKey)
-        actions = [
-            .init(id: "new-window", title: "New Window", group: .window, defaultCombo: k("n", [.command, .shift]), selector: #selector(ad.newWindow(_:))),
-            .init(id: "detach-window", title: "Detach Window", group: .window, defaultCombo: k("w", [.command, .shift]), selector: #selector(wc.detachWindow(_:))),
+        let up = KeyCombo.fn(NSUpArrowFunctionKey), down = KeyCombo.fn(NSDownArrowFunctionKey)
+        let home = KeyCombo.fn(NSHomeFunctionKey), end = KeyCombo.fn(NSEndFunctionKey)
+        let pgUp = KeyCombo.fn(NSPageUpFunctionKey), pgDn = KeyCombo.fn(NSPageDownFunctionKey)
+        let cmdShift: NSEvent.ModifierFlags = [.command, .shift], cmdOpt: NSEvent.ModifierFlags = [.command, .option]
+        // Defaults follow Rex 1.0.1's built-in keymap wherever tex has the same command.
+        let sessionSlots: [ShortcutAction] = (1...9).map { n in
+            .init(id: "session-\(n)", title: n == 9 ? "Last Session" : "Session \(n)", group: .sessions,
+                  defaultCombo: k("\(n)"), selector: #selector(wc.selectSessionSlot(_:)))
+        }
+        var a: [ShortcutAction] = [
+            .init(id: "new-window", title: "New Window", group: .window, defaultCombo: k("n", cmdShift), selector: #selector(ad.newWindow(_:))),
+            .init(id: "detach-window", title: "Detach Window", group: .window, defaultCombo: k("w", cmdShift), selector: #selector(wc.detachWindow(_:))),
             .init(id: "full-screen", title: "Toggle Full Screen", group: .window, defaultCombo: k("f", [.command, .control]), selector: #selector(NSWindow.toggleFullScreen(_:))),
             .init(id: "minimize", title: "Minimize", group: .window, defaultCombo: k("m"), selector: #selector(NSWindow.performMiniaturize(_:))),
 
             .init(id: "new-session", title: "New Session", group: .sessions, defaultCombo: k("n"), selector: #selector(wc.newSession(_:))),
             .init(id: "open-folder", title: "Open Folder…", group: .sessions, defaultCombo: k("o"), selector: #selector(wc.openFolder(_:))),
             .init(id: "rename-session", title: "Rename Session…", group: .sessions, defaultCombo: nil, selector: #selector(wc.renameCurrentSession(_:))),
-
+            .init(id: "switch-session", title: "Switch Session…", group: .sessions, defaultCombo: k("k"), selector: #selector(wc.showSessionSwitcher(_:))),
+            .init(id: "next-session", title: "Next Session", group: .sessions, defaultCombo: k("]", cmdShift), selector: #selector(wc.nextSession(_:))),
+            .init(id: "previous-session", title: "Previous Session", group: .sessions, defaultCombo: k("[", cmdShift), selector: #selector(wc.previousSession(_:))),
+            .init(id: "next-session-alt", title: "Next Session (Alternate)", group: .sessions, defaultCombo: k("\t", .control), selector: #selector(wc.nextSession(_:))),
+            .init(id: "previous-session-alt", title: "Previous Session (Alternate)", group: .sessions, defaultCombo: k("\t", [.control, .shift]), selector: #selector(wc.previousSession(_:))),
+        ]
+        a += sessionSlots
+        a += [
             .init(id: "new-pane", title: "New Pane", group: .panes, defaultCombo: k("t"), selector: #selector(wc.newPane(_:))),
             .init(id: "split-right", title: "Split Right", group: .panes, defaultCombo: k("d"), selector: #selector(wc.splitRight(_:))),
-            .init(id: "split-down", title: "Split Down", group: .panes, defaultCombo: k("d", [.command, .shift]), selector: #selector(wc.splitDown(_:))),
-            .init(id: "zoom-pane", title: "Zoom Pane", group: .panes, defaultCombo: k("\r", [.command, .shift]), selector: #selector(wc.toggleZoomPane(_:))),
+            .init(id: "split-down", title: "Split Down", group: .panes, defaultCombo: k("d", cmdShift), selector: #selector(wc.splitDown(_:))),
+            .init(id: "split-left", title: "Split Left", group: .panes, defaultCombo: k(left, cmdShift), selector: #selector(wc.splitLeft(_:))),
+            .init(id: "split-up", title: "Split Up", group: .panes, defaultCombo: k(up, cmdShift), selector: #selector(wc.splitUp(_:))),
+            .init(id: "split-auto", title: "Split Along Longer Side", group: .panes, defaultCombo: k("\r"), selector: #selector(wc.splitAuto(_:))),
+            .init(id: "zoom-pane", title: "Zoom Pane", group: .panes, defaultCombo: k("\r", cmdShift), selector: #selector(wc.toggleZoomPane(_:))),
             .init(id: "previous-pane", title: "Previous Pane", group: .panes, defaultCombo: k("["), selector: #selector(wc.focusPreviousPane(_:))),
             .init(id: "next-pane", title: "Next Pane", group: .panes, defaultCombo: k("]"), selector: #selector(wc.focusNextPane(_:))),
+            .init(id: "focus-left", title: "Focus Pane Left", group: .panes, defaultCombo: k(left, cmdOpt), selector: #selector(wc.focusPaneLeft(_:))),
+            .init(id: "focus-right", title: "Focus Pane Right", group: .panes, defaultCombo: k(right, cmdOpt), selector: #selector(wc.focusPaneRight(_:))),
+            .init(id: "focus-up", title: "Focus Pane Above", group: .panes, defaultCombo: k(up, cmdOpt), selector: #selector(wc.focusPaneUp(_:))),
+            .init(id: "focus-down", title: "Focus Pane Below", group: .panes, defaultCombo: k(down, cmdOpt), selector: #selector(wc.focusPaneDown(_:))),
             .init(id: "close-pane", title: "Close Pane", group: .panes, defaultCombo: k("w"), selector: #selector(wc.closePane(_:))),
 
-            .init(id: "command-palette", title: "Command Palette", group: .view, defaultCombo: k("k"), selector: #selector(wc.showCommandPalette(_:))),
-            .init(id: "toggle-sidebar", title: "Toggle Sidebar", group: .view, defaultCombo: k("s", [.command, .control]), selector: #selector(wc.toggleTexSidebar(_:))),
+            .init(id: "find", title: "Find…", group: .find, defaultCombo: k("f"), selector: #selector(wc.openFind(_:))),
+            .init(id: "find-next", title: "Find Next", group: .find, defaultCombo: k("g"), selector: #selector(wc.findNext(_:))),
+            .init(id: "find-previous", title: "Find Previous", group: .find, defaultCombo: k("g", cmdShift), selector: #selector(wc.findPrevious(_:))),
+            .init(id: "find-all", title: "Find in All Sessions…", group: .find, defaultCombo: k("f", cmdShift), selector: #selector(wc.findInAllSessions(_:))),
+
+            .init(id: "previous-prompt", title: "Previous Prompt", group: .scrolling, defaultCombo: k(up), selector: #selector(wc.scrollToPreviousPrompt(_:))),
+            .init(id: "next-prompt", title: "Next Prompt", group: .scrolling, defaultCombo: k(down), selector: #selector(wc.scrollToNextPrompt(_:))),
+            .init(id: "scroll-top", title: "Scroll to Top", group: .scrolling, defaultCombo: k(home), selector: #selector(wc.scrollToTop(_:))),
+            .init(id: "scroll-bottom", title: "Scroll to Bottom", group: .scrolling, defaultCombo: k(end), selector: #selector(wc.scrollToBottom(_:))),
+            .init(id: "page-up", title: "Page Up", group: .scrolling, defaultCombo: k(pgUp), selector: #selector(wc.scrollTerminalPageUp(_:))),
+            .init(id: "page-down", title: "Page Down", group: .scrolling, defaultCombo: k(pgDn), selector: #selector(wc.scrollTerminalPageDown(_:))),
+
+            .init(id: "command-palette", title: "Command Palette", group: .view, defaultCombo: k("p", cmdShift), selector: #selector(wc.showCommandPalette(_:))),
+            .init(id: "toggle-sidebar", title: "Toggle Sidebar", group: .view, defaultCombo: k("/"), selector: #selector(wc.toggleTexSidebar(_:))),
             .init(id: "bigger", title: "Bigger", group: .view, defaultCombo: k("="), selector: #selector(wc.biggerFont(_:))),
             .init(id: "smaller", title: "Smaller", group: .view, defaultCombo: k("-"), selector: #selector(wc.smallerFont(_:))),
             .init(id: "actual-size", title: "Actual Size", group: .view, defaultCombo: k("0"), selector: #selector(wc.resetFont(_:))),
+
+            // Rex commands added on top of tex's own (see each feature file).
+            .init(id: "reopen-closed", title: "Reopen Closed Pane", group: .panes, defaultCombo: k("t", cmdShift), selector: #selector(wc.reopenClosed(_:))),
+            .init(id: "float-pane", title: "Float Pane", group: .panes, defaultCombo: k("\r", cmdOpt), selector: #selector(wc.toggleFloatPane(_:))),
+            .init(id: "minimize-floating", title: "Minimize Floating Pane", group: .panes, defaultCombo: k("m", cmdOpt), selector: #selector(wc.minimizeFloating(_:))),
+            .init(id: "minimize-all-floating", title: "Minimize All Floating Panes", group: .panes, defaultCombo: k("\r", [.command, .option, .shift]), selector: #selector(wc.minimizeAllFloating(_:))),
+            .init(id: "move-left", title: "Move Pane Left", group: .panes, defaultCombo: k(left, [.command, .option, .shift]), selector: #selector(wc.movePaneLeft(_:))),
+            .init(id: "move-right", title: "Move Pane Right", group: .panes, defaultCombo: k(right, [.command, .option, .shift]), selector: #selector(wc.movePaneRight(_:))),
+            .init(id: "move-up", title: "Move Pane Up", group: .panes, defaultCombo: k(up, [.command, .option, .shift]), selector: #selector(wc.movePaneUp(_:))),
+            .init(id: "move-down", title: "Move Pane Down", group: .panes, defaultCombo: k(down, [.command, .option, .shift]), selector: #selector(wc.movePaneDown(_:))),
+            .init(id: "split-right-alt", title: "Split Right (Alternate)", group: .panes, defaultCombo: k(right, cmdShift), selector: #selector(wc.splitRight(_:))),
+            .init(id: "split-down-alt", title: "Split Down (Alternate)", group: .panes, defaultCombo: k(down, cmdShift), selector: #selector(wc.splitDown(_:))),
+            .init(id: "go-to-pane", title: "Go to Pane…", group: .panes, defaultCombo: k("p"), selector: #selector(wc.goToPane(_:))),
+            .init(id: "copy-mode", title: "Copy Mode", group: .scrolling, defaultCombo: k("c", cmdShift), selector: #selector(wc.enterCopyMode(_:))),
+            .init(id: "quick-look", title: "Quick Look", group: .view, defaultCombo: k("y"), selector: #selector(wc.quickLook(_:))),
+            .init(id: "insert-path", title: "Insert Path…", group: .panes, defaultCombo: k("i", [.command, .control]), selector: #selector(wc.insertPath(_:))),
+            .init(id: "navigate-back", title: "Back", group: .view, defaultCombo: k("[", cmdOpt), selector: #selector(wc.navigateBack(_:))),
+            .init(id: "navigate-forward", title: "Forward", group: .view, defaultCombo: k("]", cmdOpt), selector: #selector(wc.navigateForward(_:))),
+            .init(id: "activity-sidebar", title: "Toggle Activity Sidebar", group: .view, defaultCombo: k("."), selector: #selector(wc.toggleActivitySidebar(_:))),
+            .init(id: "sidebar-filter", title: "Filter Sessions", group: .view, defaultCombo: k("f", cmdOpt), selector: #selector(wc.focusSidebarFilter(_:))),
+            .init(id: "refresh-sessions", title: "Refresh Sessions", group: .sessions, defaultCombo: k("r"), selector: #selector(wc.refreshSessions(_:))),
+            .init(id: "close-session", title: "Close Session…", group: .sessions, defaultCombo: k("w", cmdOpt), selector: #selector(wc.closeSession(_:))),
+            .init(id: "toggle-unread", title: "Mark as Unread/Read", group: .sessions, defaultCombo: k("u", cmdOpt), selector: #selector(wc.toggleUnread(_:))),
+            .init(id: "diagnostics", title: "Diagnostics", group: .app, defaultCombo: k(",", cmdShift), selector: #selector(ad.openDiagnostics(_:))),
+            .init(id: "check-updates", title: "Check for Updates…", group: .app, defaultCombo: k("u", cmdShift), selector: #selector(Updater.checkForUpdates(_:))),
 
             .init(id: "settings", title: "Settings…", group: .app, defaultCombo: k(","), selector: #selector(ad.openSettings(_:))),
             .init(id: "hide", title: "Hide Tex", group: .app, defaultCombo: k("h"), selector: #selector(NSApplication.hide(_:))),
             .init(id: "quit", title: "Quit Tex", group: .app, defaultCombo: k("q"), selector: #selector(NSApplication.terminate(_:))),
 
+        ]
+        a += [
             // Same bytes as iTerm2's "Natural Text Editing" and Ghostty's macOS defaults.
             .init(id: "word-left", title: "Move Word Left", group: .textEditing, defaultCombo: k(left, .option), text: "\u{1b}b"),
             .init(id: "word-right", title: "Move Word Right", group: .textEditing, defaultCombo: k(right, .option), text: "\u{1b}f"),
@@ -162,6 +225,7 @@ final class ShortcutStore {
             .init(id: "delete-word", title: "Delete Word Backward", group: .textEditing, defaultCombo: k("\u{8}", .option), text: "\u{1b}\u{7f}"),
             .init(id: "delete-line", title: "Delete to Line Start", group: .textEditing, defaultCombo: k("\u{8}", cmd), text: "\u{15}"),
         ]
+        actions = a
         load()
     }
 
@@ -236,6 +300,7 @@ final class ShortcutStore {
     func menuItem(_ id: String, title: String? = nil) -> NSMenuItem {
         guard let a = action(id) else { fatalError("unknown shortcut action \(id)") }
         let i = NSMenuItem(title: title ?? a.title, action: a.selector, keyEquivalent: "")
+        i.identifier = NSUserInterfaceItemIdentifier(id)
         menuItems[id] = i
         apply(i, combo(id))
         return i
@@ -246,6 +311,16 @@ final class ShortcutStore {
     private func apply(_ i: NSMenuItem, _ c: KeyCombo?) {
         i.keyEquivalent = c?.key ?? ""
         i.keyEquivalentModifierMask = c?.flags ?? []
+    }
+
+    // MARK: keys menus can't match
+
+    /// The menu action bound to `e`, for keys AppKit's menu matching misses: Tab (⇧⇥ arrives
+    /// as backtab, and the window takes ⌃⇥ for its key-view loop). The app delegate's local
+    /// key monitor sends these before anything else sees the event.
+    func monitoredAction(for e: NSEvent) -> Selector? {
+        guard let c = KeyCombo(event: e), c.key == "\t", c.isAcceptable else { return nil }
+        return owner(of: c)?.selector
     }
 
     // MARK: terminal text editing

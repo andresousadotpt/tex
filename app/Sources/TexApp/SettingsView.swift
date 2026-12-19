@@ -17,11 +17,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         w.appearance = NSAppearance(named: .darkAqua)
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 760, height: 460)
-        w.contentView = NSHostingView(rootView: SettingsView())
+        let root = NSView()
+        root.wantsLayer = true
+        let host = NSHostingView(rootView: SettingsView())
+        host.frame = root.bounds
+        host.autoresizingMask = [.width, .height]
+        root.addSubview(host)
+        w.contentView = root
+        Appearance.refresh(window: w, content: root)
         w.center()
         w.setFrameAutosaveName("TexSettings")
         self.init(window: w)
         w.delegate = self
+        NotificationCenter.default.addObserver(forName: Appearance.changed, object: nil, queue: .main) { [weak w, weak root] _ in
+            if let w, let root { Appearance.refresh(window: w, content: root) }
+        }
     }
 
     func present(page: SettingsPage? = nil) {
@@ -38,7 +48,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case texd, general, terminal, shortcuts
+    case texd, general, appearance, terminal, shortcuts
     static let show = Notification.Name("TexSettingsShowPage")
     static var pending: SettingsPage?
     var id: String { rawValue }
@@ -47,6 +57,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .texd: return "texd"
         case .general: return "General"
+        case .appearance: return "Appearance"
         case .terminal: return "Terminal"
         case .shortcuts: return "Shortcuts"
         }
@@ -56,7 +67,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var keywords: [String] {
         switch self {
         case .texd: return ["daemon", "server", "socket", "log", "stop", "restart", "pid", "engine", "panes"]
-        case .general: return ["menu bar", "status"]
+        case .appearance: return ["theme", "colors", "colours", "rex", "glass", "classic", "interface style", "translucent", "blur"]
+        case .general: return ["menu bar", "status", "full disk access", "privacy", "permissions", "files", "folders"]
         case .terminal: return ["font", "size", "cursor", "blink", "option", "meta", "alt", "keyboard", "text editing", "word"]
         case .shortcuts: return ["keys", "keyboard", "bindings", "hotkeys"] + ShortcutStore.shared.actions.map(\.title)
         }
@@ -67,16 +79,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         if q.isEmpty { return true }
         return ([title] + keywords).contains { $0.lowercased().contains(q) }
     }
-}
-
-// MARK: - palette
-
-private extension Color {
-    static let texGroup = Color(NSColor(hex: "#15171B")!)
-    static let texDivider = Color(NSColor(hex: "#1F2227")!)
-    static let texControl = Color(NSColor(hex: "#262930")!)
-    static let texField = Color(NSColor(hex: "#1E2026")!)
-    static let texSecondary = Color(NSColor(hex: "#8A90A0")!)
 }
 
 // MARK: - root
@@ -117,12 +119,13 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 24)
             .frame(height: 47)
-            Rectangle().fill(Color(NSColor(hex: "#1C1F24")!)).frame(height: 1)
+            Rectangle().fill(Color.texDivider).frame(height: 1)
             ScrollView {
                 Group {
                     switch page {
                     case .texd: TexdPage()
                     case .general: GeneralPage()
+                    case .appearance: AppearancePage()
                     case .terminal: TerminalPage()
                     case .shortcuts: ShortcutsPage()
                     }
@@ -153,7 +156,7 @@ private struct SettingsSidebar: View {
                 .padding(.bottom, 10)
             if pages.contains(.texd) {
                 texdRow
-                Rectangle().fill(Color(NSColor(hex: "#23262C")!)).frame(height: 1)
+                Rectangle().fill(Color.texDivider).frame(height: 1)
                     .padding(.horizontal, 10).padding(.vertical, 8)
             }
             ForEach(pages.filter { $0 != .texd }) { p in
@@ -232,16 +235,18 @@ private struct PageIcon: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.27)
-                .fill(Color(NSColor(hex: page == .texd ? "#22252B" : "#2A2D35")!))
+                .fill((page == .texd ? Color.texBorder : Color.texPaletteSelected))
             switch page {
             case .texd:
                 Image(nsImage: Logo.mark).resizable().scaledToFit().frame(height: size * 0.75)
+            case .appearance:
+                Image(systemName: "paintpalette").font(.system(size: size * 0.55)).foregroundStyle(Color.texSecondary)
             case .general:
-                Image(systemName: "gearshape").font(.system(size: size * 0.6)).foregroundStyle(Color(NSColor(hex: "#A0A6B4")!))
+                Image(systemName: "gearshape").font(.system(size: size * 0.6)).foregroundStyle(Color.texSecondary)
             case .terminal:
-                Text(">_").font(.custom("JetBrains Mono", size: size * 0.45).bold()).foregroundStyle(Color(NSColor(hex: "#A0A6B4")!))
+                Text(">_").font(.custom("JetBrains Mono", size: size * 0.45).bold()).foregroundStyle(Color.texSecondary)
             case .shortcuts:
-                Image(systemName: "command").font(.system(size: size * 0.55)).foregroundStyle(Color(NSColor(hex: "#A0A6B4")!))
+                Image(systemName: "command").font(.system(size: size * 0.55)).foregroundStyle(Color.texSecondary)
             }
         }
         .frame(width: size, height: size)
@@ -338,7 +343,7 @@ private struct TexToggleStyle: ToggleStyle {
     func makeBody(configuration c: Configuration) -> some View {
         Button { withAnimation(.easeOut(duration: 0.12)) { c.isOn.toggle() } } label: {
             ZStack(alignment: c.isOn ? .trailing : .leading) {
-                Capsule().fill(c.isOn ? Color.texAccent : Color(NSColor(hex: "#33363F")!))
+                Capsule().fill(c.isOn ? Color.texAccent : Color.texStrong)
                 Circle().fill(.white).frame(width: 14, height: 14).padding(2)
             }
             .frame(width: 30, height: 18)
@@ -360,7 +365,7 @@ private struct PillButton: View {
                 .foregroundStyle(destructive ? Color.texRed : accent ? Color.texAccent : Color.texPrimary)
                 .padding(.horizontal, 12).frame(height: 24)
                 .background(RoundedRectangle(cornerRadius: 6)
-                    .fill(destructive ? Color(NSColor(hex: "#2A1D1D")!) : Color.texControl))
+                    .fill(destructive ? Color.texDangerFill : Color.texControl))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -390,7 +395,7 @@ private struct Segmented<T: Hashable>: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(o == selection ? Color.texBright : Color.texSecondary)
                         .padding(.horizontal, 10).frame(height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(o == selection ? Color(NSColor(hex: "#33363F")!) : .clear))
+                        .background(RoundedRectangle(cornerRadius: 5).fill(o == selection ? Color.texStrong : .clear))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
@@ -445,7 +450,7 @@ private struct TexdPage: View {
     private var statusCard: some View {
         HStack(spacing: 14) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(Color(NSColor(hex: "#22252B")!))
+                RoundedRectangle(cornerRadius: 10).fill(Color.texBorder)
                 Image(nsImage: Logo.mark).resizable().scaledToFit().frame(height: 30)
             }
             .frame(width: 44, height: 44)
@@ -539,6 +544,125 @@ enum DaemonActions {
 
 // MARK: - general
 
+// MARK: - appearance
+
+private struct AppearancePage: View {
+    private let appearance = Appearance.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Theme")
+            HStack(spacing: 14) {
+                ForEach(TexTheme.all) { t in
+                    ThemeCard(theme: t, selected: appearance.theme == t) { appearance.theme = t }
+                }
+            }
+            Footnote("Colours the window, the sidebar and every terminal, including panes in other windows and the tex CLI.")
+            SectionTitle("Interface style").padding(.top, 10)
+            HStack(spacing: 14) {
+                ForEach(InterfaceStyle.allCases) { st in
+                    StyleTile(style: st, theme: appearance.theme, selected: appearance.style == st) { appearance.style = st }
+                }
+            }
+            Footnote("Glass lets the desktop show through, blurred, behind translucent panes.")
+        }
+    }
+}
+
+/// A small picture of the main window in a theme's colours.
+private struct ThemeCard: View {
+    let theme: TexTheme
+    let selected: Bool
+    let action: () -> Void
+
+    private func c(_ h: String) -> Color { Color(NSColor(hex: h) ?? .gray) }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                HStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(0..<4, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(i == 1 ? c(theme.textRow) : c(theme.textMuted))
+                                .frame(width: i == 0 ? 22 : 30, height: 3)
+                                .padding(.vertical, 2).padding(.horizontal, 3)
+                                .background(RoundedRectangle(cornerRadius: 3).fill(i == 1 ? c(theme.rowSelected) : .clear))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 10).padding(.leading, 3)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 3) {
+                            Text(">").foregroundStyle(c(theme.ansi[2]))
+                            Text("ls").foregroundStyle(c(theme.termFg))
+                        }
+                        HStack(spacing: 5) {
+                            Text("src").foregroundStyle(c(theme.ansi[4]))
+                            Text("run").foregroundStyle(c(theme.ansi[1]))
+                            Text("go").foregroundStyle(c(theme.ansi[3]))
+                        }
+                        RoundedRectangle(cornerRadius: 1).fill(c(theme.termCursor)).frame(width: 5, height: 8)
+                        Spacer(minLength: 0)
+                    }
+                    .font(.system(size: 7.5, design: .monospaced))
+                    .padding(6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(c(theme.termBg)))
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(c(theme.cardBorder)))
+                    .padding([.vertical, .trailing], 4)
+                }
+                .frame(width: 150, height: 86)
+                .background(RoundedRectangle(cornerRadius: 8).fill(c(theme.windowBG)))
+                .overlay(RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(selected ? Color.texAccent : Color.texBorder, lineWidth: selected ? 2 : 1))
+                Text(theme.name)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.texBright : Color.texSecondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Classic / Glass tile: a pane over a wallpaper, solid or see-through.
+private struct StyleTile: View {
+    let style: InterfaceStyle
+    let theme: TexTheme
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                ZStack {
+                    LinearGradient(colors: [Color(red: 0.11, green: 0.36, blue: 0.75), Color(red: 0.05, green: 0.15, blue: 0.42),
+                                            Color(red: 0.16, green: 0.45, blue: 0.85)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Circle().fill(Color.black.opacity(0.55)).frame(width: 46, height: 46).offset(x: 14, y: 8)
+                    let card = Color(NSColor(hex: theme.cardBG) ?? .black)
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(style == .glass ? card.opacity(0.5) : card)
+                        .background(style == .glass ? AnyView(RoundedRectangle(cornerRadius: 7).fill(.ultraThinMaterial)) : AnyView(EmptyView()))
+                        .overlay(RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(style == .glass ? Color.white.opacity(0.28) : Color(NSColor(hex: theme.cardBorder) ?? .gray)))
+                        .padding(12)
+                }
+                .frame(width: 96, height: 72)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(selected ? Color.texAccent : Color.texBorder, lineWidth: selected ? 2 : 1))
+                Text(style.label)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.texBright : Color.texSecondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct GeneralPage: View {
     @AppStorage("showMenuBar") private var showMenuBar = true
 
@@ -551,6 +675,53 @@ private struct GeneralPage: View {
                 }
             }
             .onChange(of: showMenuBar) { (NSApp.delegate as? AppDelegate)?.updateStatusItem() }
+            SectionTitle("Privacy").padding(.top, 6)
+            SettingsGroup { FullDiskAccessRow() }
+            Footnote("Commands in your shells ask macOS for access as Tex. Tex never reads your files itself.")
+        }
+    }
+}
+
+/// Live Full Disk Access status, with the guided flow to grant it again.
+private struct FullDiskAccessRow: View {
+    @State private var status = FullDiskAccess.status
+
+    var body: some View {
+        SettingsRow(title: "Full Disk Access",
+                    subtitle: "Lets commands reach Documents, Desktop, iCloud, other volumes and app data without a prompt for each.") {
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Circle().fill(dotColor).frame(width: 7, height: 7)
+                    Text(statusText).font(.system(size: 12)).foregroundStyle(Color.texSecondary)
+                }
+                if status == .granted {
+                    PillButton(title: "Check again") { refresh() }
+                } else {
+                    LinkButton(title: "Check again") { refresh() }
+                    PillButton(title: "Grant…", accent: true) { FDAGuide.shared.start() }
+                }
+            }
+        }
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: FullDiskAccess.changed)) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func refresh() { status = FullDiskAccess.status }
+
+    private var statusText: String {
+        switch status {
+        case .granted: return "Granted"
+        case .notGranted: return "Not granted"
+        case .unknown: return "Unknown"
+        }
+    }
+
+    private var dotColor: Color {
+        switch status {
+        case .granted: return .texGreen
+        case .notGranted: return .texAccent
+        case .unknown: return .texMuted
         }
     }
 }
@@ -678,9 +849,9 @@ private struct RestoreDefaultsButton: View {
             KeyRecorder.shared.stop()
             ShortcutStore.shared.resetAll()
         } label: {
-            Text("Restore Defaults").font(.system(size: 11.5)).foregroundStyle(Color(NSColor(hex: "#A0A6B4")!))
+            Text("Restore Defaults").font(.system(size: 11.5)).foregroundStyle(Color.texSecondary)
                 .padding(.horizontal, 10).frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor(hex: "#1C1E23")!)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.texField))
         }
         .buttonStyle(.plain)
         .disabled(!ShortcutStore.shared.hasCustomizations)
@@ -758,7 +929,7 @@ private struct KeyChip: View {
         Button(action: action) {
             Group {
                 if recording {
-                    Text("Type shortcut…").foregroundStyle(Color(NSColor(hex: "#FF9A52")!))
+                    Text("Type shortcut…").foregroundStyle(Color.texAccent)
                 } else if let combo {
                     Text(combo.display).fontWeight(.semibold).foregroundStyle(Color.texPrimary)
                 } else {
@@ -768,7 +939,7 @@ private struct KeyChip: View {
             .font(.system(size: 11.5))
             .frame(width: 120, height: 22)
             .background(RoundedRectangle(cornerRadius: 5).fill(
-                recording ? Color.texAccent.opacity(0.15) : combo == nil ? Color(NSColor(hex: "#1C1E23")!) : Color.texControl))
+                recording ? Color.texAccent.opacity(0.15) : combo == nil ? Color.texField : Color.texControl))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(recording ? Color.texAccent : .clear))
             .contentShape(Rectangle())
         }

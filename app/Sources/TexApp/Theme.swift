@@ -1,22 +1,39 @@
 import AppKit
 import SwiftUI
 
-/// Design tokens shared by AppKit and SwiftUI code.
+/// Design tokens shared by AppKit and SwiftUI code. Colours come from the current
+/// theme and interface style (`Appearance`); reading them in a SwiftUI body re-renders
+/// that view when the appearance changes.
 enum Theme {
-    static let windowBG = NSColor(hex: "#16181C")!
-    static let cardBG = NSColor(hex: "#0D0E11")!
-    static let cardBorder = NSColor(hex: "#22252B")!
-    static let rowSelected = NSColor(hex: "#262930")!
-    static let paletteBG = NSColor(hex: "#1A1C21")!
-    static let paletteSelected = NSColor(hex: "#2A2D35")!
-    static let textPrimary = NSColor(hex: "#E6E8EE")!
-    static let textBright = NSColor(hex: "#F2F3F6")!
-    static let textRow = NSColor(hex: "#C9CCD4")!
-    static let textMuted = NSColor(hex: "#6B7080")!
-    static let textFaint = NSColor(hex: "#4B5060")!
-    static let accent = NSColor(hex: "#FF7A1F")!
-    static let green = NSColor(hex: "#4FB477")!
-    static let red = NSColor(hex: "#E5534B")!
+    private static var c: ResolvedColors { Appearance.shared.colors }
+    static var windowBG: NSColor { c.windowBG }
+    static var cardBG: NSColor { c.cardBG }
+    static var cardBorder: NSColor { c.cardBorder }
+    static var rowSelected: NSColor { c.rowSelected }
+    static var paletteBG: NSColor { c.paletteBG }
+    static var paletteSelected: NSColor { c.paletteSelected }
+    static var strong: NSColor { c.strong }
+    static var textPrimary: NSColor { c.textPrimary }
+    static var textBright: NSColor { c.textBright }
+    static var textRow: NSColor { c.textRow }
+    static var textSecondary: NSColor { c.textSecondary }
+    static var textMuted: NSColor { c.textMuted }
+    static var textFaint: NSColor { c.textFaint }
+    static var accent: NSColor { c.accent }
+    static var green: NSColor { c.green }
+    static var red: NSColor { c.red }
+    static var dangerFill: NSColor { c.dangerFill }
+    // Find: Rex-like pill and match highlights.
+    static var findBG: NSColor { c.paletteBG }
+    static var findBorder: NSColor { c.strong }
+    static var findNoMatch: NSColor { c.red }
+    static var findMatch: NSColor { c.findMatch.withAlphaComponent(0.30) }
+    static var findSelected: NSColor { c.findMatch }
+    static var findSelectedText: NSColor { NSColor(hex: Appearance.shared.theme.termBg) ?? .black }
+    static var group: NSColor { c.group }
+    static var divider: NSColor { c.divider }
+    static var control: NSColor { c.control }
+    static var field: NSColor { c.field }
 
     static let sidebarWidth: CGFloat = 240
     static let cardMargin: CGFloat = 8
@@ -26,20 +43,28 @@ enum Theme {
 
 extension Color {
     init(_ ns: NSColor) { self.init(nsColor: ns) }
-    static let texWindow = Color(Theme.windowBG)
-    static let texCard = Color(Theme.cardBG)
-    static let texBorder = Color(Theme.cardBorder)
-    static let texRowSelected = Color(Theme.rowSelected)
-    static let texPalette = Color(Theme.paletteBG)
-    static let texPaletteSelected = Color(Theme.paletteSelected)
-    static let texPrimary = Color(Theme.textPrimary)
-    static let texBright = Color(Theme.textBright)
-    static let texRow = Color(Theme.textRow)
-    static let texMuted = Color(Theme.textMuted)
-    static let texFaint = Color(Theme.textFaint)
-    static let texAccent = Color(Theme.accent)
-    static let texGreen = Color(Theme.green)
-    static let texRed = Color(Theme.red)
+    static var texWindow: Color { Color(Theme.windowBG) }
+    static var texCard: Color { Color(Theme.cardBG) }
+    static var texBorder: Color { Color(Theme.cardBorder) }
+    static var texRowSelected: Color { Color(Theme.rowSelected) }
+    static var texPalette: Color { Color(Theme.paletteBG) }
+    static var texPaletteSelected: Color { Color(Theme.paletteSelected) }
+    static var texStrong: Color { Color(Theme.strong) }
+    static var texPrimary: Color { Color(Theme.textPrimary) }
+    static var texBright: Color { Color(Theme.textBright) }
+    static var texRow: Color { Color(Theme.textRow) }
+    static var texSecondary: Color { Color(Theme.textSecondary) }
+    static var texMuted: Color { Color(Theme.textMuted) }
+    static var texFaint: Color { Color(Theme.textFaint) }
+    static var texAccent: Color { Color(Theme.accent) }
+    static var texGreen: Color { Color(Theme.green) }
+    static var texRed: Color { Color(Theme.red) }
+    static var texDangerFill: Color { Color(Theme.dangerFill) }
+    static var texFindSelected: Color { Color(Theme.findSelected) }
+    static var texGroup: Color { Color(Theme.group) }
+    static var texDivider: Color { Color(Theme.divider) }
+    static var texControl: Color { Color(Theme.control) }
+    static var texField: Color { Color(Theme.field) }
 }
 
 extension NSColor {

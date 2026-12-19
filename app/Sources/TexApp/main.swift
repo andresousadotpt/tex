@@ -22,10 +22,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: ShortcutStore.changed, object: nil, queue: .main) { [weak self] _ in
             self?.updateBiggerAlias()
         }
+        // Tab shortcuts (⌃⇥ / ⌃⇧⇥ next/previous session): see ShortcutStore.monitoredAction.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            guard let sel = ShortcutStore.shared.monitoredAction(for: e) else { return e }
+            return NSApp.sendAction(sel, to: nil, from: nil) ? nil : e
+        }
         updateStatusItem()
         model.start()
         Updater.shared.start()
         newWindow(nil)
+        FDAOnboarding.showIfNeeded()
         NSApp.activate()
         if let demo = ProcessInfo.processInfo.environment["TEX_UI_DEMO"] { runDemo(demo) }
     }
@@ -40,6 +46,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch cmd {
                 case "statusmenu": self.statusController?.open(); return
                 case "settings": SettingsWindowController.shared.present(page: SettingsPage(rawValue: arg)); return
+                case "fda": FDAOnboardingWindowController.present(reason: arg == "revoked" ? .revoked : .firstRun); return
+                case "fdapanel": FDAGuide.shared.showPanel(); return
+                case "appearance": // "appearance:rex,glass"; never saved in demo runs
+                    for part in arg.split(separator: ",").map(String.init) {
+                        if let st = InterfaceStyle(rawValue: part) { Appearance.shared.style = st }
+                        else if TexTheme.all.contains(where: { $0.id == part }) { Appearance.shared.theme = TexTheme.named(part) }
+                    }
+                    return
                 case "closeall": for wc in self.windows { wc.window?.close() }; return
                 case "quit": NSApp.terminate(nil); return
                 default: break
@@ -55,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     wc.showCommandPalette(nil)
                     wc.paletteQuery(arg)
                 case "closepalette": wc.hidePalette()
+                case "find": wc.demoFind(arg)
+                case "findnext": wc.findNext(nil)
+                case "findall": wc.demoFindAll(arg)
                 case "select": if let p = self.model.allPanes.first(where: { $0.title.contains(arg) }) { wc.show(pane: p.id) }
                 case "type":
                     let text = arg.replacingOccurrences(of: "\\n", with: "\r")
@@ -178,12 +195,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let sc = ShortcutStore.shared
         func bound(_ id: String, _ title: String? = nil) -> NSMenuItem { sc.menuItem(id, title: title) }
+        func hidden(_ i: NSMenuItem) -> NSMenuItem { i.isHidden = true; i.allowsKeyEquivalentWhenHidden = true; return i }
+        func sessionsSubmenu() -> NSMenuItem {
+            let m = NSMenu(title: "Go to Session")
+            (1...9).forEach { m.addItem(bound("session-\($0)")) }
+            let top = NSMenuItem(title: "Go to Session", action: nil, keyEquivalent: "")
+            top.submenu = m
+            return top
+        }
 
         _ = submenu("Tex", [
             item("About Tex", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             Updater.menuItem(),
             .separator(),
             bound("settings"),
+            bound("diagnostics"),
             .separator(),
             bound("hide"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
@@ -200,12 +226,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             bound("split-right"),
             bound("split-down"),
+            bound("split-left"),
+            bound("split-up"),
+            bound("split-auto"),
+            hidden(bound("split-right-alt")),
+            hidden(bound("split-down-alt")),
             bound("zoom-pane"),
+            bound("float-pane"),
+            bound("minimize-floating"),
+            bound("minimize-all-floating"),
+            bound("move-left"),
+            bound("move-right"),
+            bound("move-up"),
+            bound("move-down"),
+            .separator(),
+            bound("go-to-pane"),
             bound("previous-pane"),
             bound("next-pane"),
+            bound("focus-left"),
+            bound("focus-right"),
+            bound("focus-up"),
+            bound("focus-down"),
+            .separator(),
+            bound("switch-session"),
+            bound("previous-session"),
+            bound("next-session"),
+            hidden(bound("previous-session-alt")),
+            hidden(bound("next-session-alt")),
+            sessionsSubmenu(),
             .separator(),
             bound("rename-session"),
+            bound("refresh-sessions"),
+            bound("toggle-unread"),
+            bound("insert-path"),
+            .separator(),
             bound("close-pane"),
+            bound("reopen-closed"),
+            bound("close-session"),
             bound("detach-window"),
         ])
 
@@ -213,6 +270,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Copy", #selector(TerminalView.copy(_:)), "c"),
             item("Paste", #selector(TerminalView.paste(_:)), "v"),
             item("Select All", #selector(NSResponder.selectAll(_:)), "a"),
+            .separator(),
+            bound("find"),
+            bound("find-next"),
+            bound("find-previous"),
+            bound("find-all"),
+            .separator(),
+            bound("copy-mode"),
         ])
 
         // ⌘+ is a hidden alternate for Bigger, kept only while Bigger has its default ⌘=.
@@ -221,12 +285,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateBiggerAlias()
         _ = submenu("View", [
             bound("toggle-sidebar", "Hide Sidebar"),
+            bound("activity-sidebar"),
+            bound("sidebar-filter"),
             bound("command-palette"),
+            bound("quick-look"),
+            bound("navigate-back"),
+            bound("navigate-forward"),
             .separator(),
             bound("bigger"),
             biggerAlias,
             bound("smaller"),
             bound("actual-size"),
+            .separator(),
+            bound("previous-prompt"),
+            bound("next-prompt"),
+            bound("scroll-top"),
+            bound("scroll-bottom"),
+            bound("page-up"),
+            bound("page-down"),
             .separator(),
             bound("full-screen", "Enter Full Screen"),
         ])

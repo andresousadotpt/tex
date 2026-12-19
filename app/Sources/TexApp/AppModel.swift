@@ -56,6 +56,9 @@ final class AppModel {
 
     func start() {
         connect()
+        NotificationCenter.default.addObserver(forName: Appearance.changed, object: nil, queue: .main) { [weak self] _ in
+            if self?.state == .connected { self?.sendTheme() }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.now = Date()
@@ -135,6 +138,7 @@ final class AppModel {
             }
             self.hello = try? self.decoder.decode(HelloOK.self, from: data)
             self.setState(.connected)
+            self.sendTheme()
             self.request(Req.subscribe())
             self.request(Req.list()) { [weak self] env, data in
                 self?.handleSessions(env, data)
@@ -142,6 +146,12 @@ final class AppModel {
             }
             self.request(Req.status()) { [weak self] env, data in self?.handleStatus(env, data) }
         }
+    }
+
+    /// Gives the daemon the chosen theme's terminal colours. A daemon older than
+    /// `set_theme` answers with an error, which is ignored (it keeps its default theme).
+    func sendTheme() {
+        request(Req.setTheme(Appearance.shared.theme.protocolColors)) { _, _ in }
     }
 
     private func setState(_ s: ConnState) {
@@ -349,6 +359,15 @@ final class AppModel {
         }
     }
 
+    /// Searches every pane's screen and scrollback (`find_all`).
+    func findAll(_ query: String, done: @escaping (FindResults?) -> Void) {
+        guard isConnected, !query.isEmpty else { done(nil); return }
+        request(Req.findAll(query)) { [weak self] env, data in
+            guard let self else { return }
+            done(env.type == "find_results" ? try? self.decoder.decode(FindResults.self, from: data) : nil)
+        }
+    }
+
     func killPane(_ id: String) {
         request(Req.killPane(id)) { [weak self] env, _ in
             if env.type == "error" { self?.showError(env.message) }
@@ -358,6 +377,44 @@ final class AppModel {
     func killSession(_ id: String) {
         request(Req.killSession(id)) { [weak self] env, _ in
             if env.type == "error" { self?.showError(env.message) }
+        }
+    }
+
+    /// Soft close: the daemon hides the pane and keeps it reopenable for a while.
+    func closePane(_ id: String) {
+        request(Req.closePane(id)) { [weak self] env, _ in
+            if env.type == "error" { self?.showError(env.message) }
+        }
+    }
+
+    /// Soft close of a whole session (reopenable with `undoClose`).
+    func closeSession(_ id: String) {
+        request(Req.closeSession(id)) { [weak self] env, _ in
+            if env.type == "error" { self?.showError(env.message) }
+        }
+    }
+
+    enum Reopened { case pane(Pane), session(Session) }
+
+    /// Reopens the most recently closed pane or session. `done` runs after the session
+    /// list has been refreshed, with nil when there was nothing to reopen.
+    func undoClose(done: @escaping (Reopened?) -> Void) {
+        guard isConnected else { done(nil); return }
+        request(Req.undoClose()) { [weak self] env, data in
+            guard let self else { return }
+            let result: Reopened?
+            switch env.type {
+            case "pane_created": result = (try? self.decoder.decode(PaneCreated.self, from: data)).map { .pane($0.pane) }
+            case "session_created": result = (try? self.decoder.decode(SessionCreated.self, from: data)).map { .session($0.session) }
+            default: result = nil
+            }
+            guard let result else { done(nil); return }
+            // Refresh now rather than waiting for the debounced push, so the pane's
+            // session is known when the caller switches to it.
+            self.request(Req.list()) { env, data in
+                if env.type == "sessions" { self.handleSessions(env, data) }
+                done(result)
+            }
         }
     }
 

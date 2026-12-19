@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import Carbon.HIToolbox
 @testable import TexApp
 
 final class ShortcutTests: XCTestCase {
@@ -19,6 +20,59 @@ final class ShortcutTests: XCTestCase {
             } else {
                 XCTAssertNotNil(a.selector, a.id); XCTAssertNil(a.text, a.id)
             }
+        }
+    }
+
+    /// Defaults match Rex 1.0.1's keymap where tex has the same command.
+    func testRexDefaults() {
+        let s = ShortcutStore.shared
+        let up = KeyCombo.fn(NSUpArrowFunctionKey), left = KeyCombo.fn(NSLeftArrowFunctionKey)
+        let expect: [String: KeyCombo] = [
+            "find": KeyCombo("f", .command), "find-next": KeyCombo("g", .command),
+            "find-previous": KeyCombo("g", [.command, .shift]), "find-all": KeyCombo("f", [.command, .shift]),
+            "command-palette": KeyCombo("p", [.command, .shift]), "switch-session": KeyCombo("k", .command),
+            "toggle-sidebar": KeyCombo("/", .command), "split-auto": KeyCombo("\r", .command),
+            "split-up": KeyCombo(up, [.command, .shift]), "focus-left": KeyCombo(left, [.command, .option]),
+            "previous-prompt": KeyCombo(up, .command), "next-session": KeyCombo("]", [.command, .shift]),
+            "session-1": KeyCombo("1", .command), "session-9": KeyCombo("9", .command),
+            "next-session-alt": KeyCombo("\t", .control), "previous-session-alt": KeyCombo("\t", [.control, .shift]),
+            "reopen-closed": KeyCombo("t", [.command, .shift]), "float-pane": KeyCombo("\r", [.command, .option]),
+            "minimize-floating": KeyCombo("m", [.command, .option]),
+            "minimize-all-floating": KeyCombo("\r", [.command, .option, .shift]),
+            "move-left": KeyCombo(left, [.command, .option, .shift]), "split-right-alt": KeyCombo(KeyCombo.fn(NSRightArrowFunctionKey), [.command, .shift]),
+            "go-to-pane": KeyCombo("p", .command), "copy-mode": KeyCombo("c", [.command, .shift]),
+            "quick-look": KeyCombo("y", .command), "insert-path": KeyCombo("i", [.command, .control]),
+            "navigate-back": KeyCombo("[", [.command, .option]), "navigate-forward": KeyCombo("]", [.command, .option]),
+            "activity-sidebar": KeyCombo(".", .command), "sidebar-filter": KeyCombo("f", [.command, .option]),
+            "refresh-sessions": KeyCombo("r", .command), "close-session": KeyCombo("w", [.command, .option]),
+            "toggle-unread": KeyCombo("u", [.command, .option]), "diagnostics": KeyCombo(",", [.command, .shift]),
+            "check-updates": KeyCombo("u", [.command, .shift]),
+            "detach-window": KeyCombo("w", [.command, .shift]), "zoom-pane": KeyCombo("\r", [.command, .shift]),
+        ]
+        for (id, c) in expect { XCTAssertEqual(s.action(id)?.defaultCombo, c, id) }
+    }
+
+    func testTabShortcutsGoThroughTheMonitor() throws {
+        let tab = UInt16(kVK_Tab)
+        func ev(_ m: NSEvent.ModifierFlags, _ chars: String) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: m, timestamp: 0, windowNumber: 0,
+                                           context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                                           isARepeat: false, keyCode: tab))
+        }
+        let s = ShortcutStore.shared
+        XCTAssertEqual(s.monitoredAction(for: try ev(.control, "\t")), #selector(MainWindowController.nextSession(_:)))
+        XCTAssertEqual(s.monitoredAction(for: try ev([.control, .shift], "\u{19}")), #selector(MainWindowController.previousSession(_:)))
+        XCTAssertNil(s.monitoredAction(for: try ev([], "\t")), "plain Tab goes to the shell")
+    }
+
+    /// Every action with a selector appears in the main menu, so its key works and shows.
+    func testEveryCommandIsReachableFromAMenuItem() {
+        let s = ShortcutStore.shared
+        for a in s.actions where a.group != .textEditing {
+            let item = s.menuItem(a.id)
+            XCTAssertEqual(item.action, a.selector, a.id)
+            XCTAssertEqual(item.identifier?.rawValue, a.id)
+            if let c = s.combo(a.id) { XCTAssertEqual(item.keyEquivalent, c.key, a.id) }
         }
     }
 

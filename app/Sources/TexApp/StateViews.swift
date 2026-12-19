@@ -21,7 +21,7 @@ struct FirstRunView: View {
                     .padding(.bottom, 10)
                 Text("Quit tex whenever you like. texd keeps every pane running in the background until you log out, and tex picks up exactly where you left off.")
                     .font(.system(size: 13.5))
-                    .foregroundStyle(Color(nsColor: NSColor(hex: "#9A9FAD")!))
+                    .foregroundStyle(Color.texSecondary)
                     .multilineTextAlignment(.center)
                     .lineSpacing(4)
                     .frame(maxWidth: 500)

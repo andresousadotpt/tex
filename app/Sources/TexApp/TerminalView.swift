@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import Quartz
 
 protocol TerminalViewDelegate: AnyObject {
     func terminalDidFocus(_ view: TerminalView)
@@ -9,11 +10,16 @@ protocol TerminalViewDelegate: AnyObject {
 /// `key` / `paste` / `scroll` / `resize` messages. No VT parsing happens here.
 final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemValidation {
     weak var delegate: TerminalViewDelegate?
+    /// Called when the daemon's find state for this pane changes.
+    var onFindChanged: ((FindInfo?) -> Void)?
+    private var lastFind: FindInfo?
     private let model = AppModel.shared
 
     var paneID: String? {
         didSet {
             guard paneID != oldValue else { return }
+            if copyMode != nil { exitCopyMode(restore: false, buffer: oldValue.map { model.buffer(for: $0) }) }
+            quickLookItems = nil
             if let old = oldValue { model.unregister(self, pane: old) }
             rowCache.removeAll()
             clearSelection()
@@ -53,6 +59,18 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     private var blinkTimer: Timer?
     private var resizeWork: DispatchWorkItem?
 
+    // Copy mode (CopyMode.swift): keys drive `copyMode` instead of the shell.
+    private(set) var copyMode: CopyModeState?
+    /// Where the viewport was when copy mode started.
+    private var copyEntry: (top: Int, offset: Int)?
+    /// Viewport top we asked the daemon for and haven't seen yet.
+    private var copyRequestedTop: (top: Int, at: Date)?
+    private var copySeek: CopySeek?
+    private let copyBadge = CopyBadgeView()
+
+    /// Items QLPreviewPanel shows while this view controls it.
+    private var quickLookItems: QuickLookItems?
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -63,6 +81,8 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
                                                name: AppModel.connectionChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(prefsChanged),
                                                name: TerminalPrefs.changed, object: nil)
+        copyBadge.isHidden = true
+        addSubview(copyBadge)
     }
 
     @objc private func prefsChanged() { resetBlink(); needsDisplay = true }
@@ -72,7 +92,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
-    override var isOpaque: Bool { true }
+    override var isOpaque: Bool { !Appearance.shared.isGlass }
 
     // MARK: binding
 
@@ -110,6 +130,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
         if changed { scheduleResize(immediate: false) }
+        positionCopyBadge()
     }
 
     private func scheduleResize(immediate: Bool) {
@@ -123,6 +144,12 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     func screenUpdated(dirty: IndexSet?) {
+        if let f = buffer?.find, f != lastFind || lastFind == nil {
+            lastFind = f; onFindChanged?(f)
+        } else if buffer?.find == nil, lastFind != nil {
+            lastFind = nil; onFindChanged?(nil)
+        }
+        if copyMode != nil { copyScreenUpdated() }
         guard let dirty else {
             rowCache.removeAll()
             clearSelection()
@@ -152,9 +179,13 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let bgColor = buffer?.bg ?? Theme.cardBG.cgColor
-        ctx.setFillColor(bgColor)
-        ctx.fill(dirtyRect)
+        if Appearance.shared.isGlass {
+            // The translucent card behind shows through cells with the default background.
+            ctx.clear(dirtyRect)
+        } else {
+            ctx.setFillColor(buffer?.bg ?? Theme.cardBG.cgColor)
+            ctx.fill(dirtyRect)
+        }
         guard let buf = buffer, buf.hasContent else { return }
 
         let ch = fonts.cellHeight, cw = fonts.cellWidth
@@ -170,7 +201,12 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
                 ctx.setFillColor(c)
                 ctx.fill(CGRect(x: inset.left + x, y: top, width: w, height: ch))
             }
-            if let sel, y >= sel.0.y, y <= sel.1.y {
+            if let cm = copyMode {
+                if let r = cm.selectionColumns(row: buf.topRow + y, cols: buf.cols) {
+                    ctx.setFillColor(Theme.accent.withAlphaComponent(0.28).cgColor)
+                    ctx.fill(CGRect(x: inset.left + CGFloat(r.lowerBound) * cw, y: top, width: CGFloat(r.count) * cw, height: ch))
+                }
+            } else if let sel, y >= sel.0.y, y <= sel.1.y {
                 let c0 = y == sel.0.y ? sel.0.x : 0
                 let c1 = y == sel.1.y ? sel.1.x : buf.cols
                 if c1 > c0 {
@@ -178,8 +214,14 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
                     ctx.fill(CGRect(x: inset.left + CGFloat(c0) * cw, y: top, width: CGFloat(c1 - c0) * cw, height: ch))
                 }
             }
+            let segs = buf.find?.matches.filter { $0.y == y } ?? []
+            for m in segs where !m.sel {
+                ctx.setFillColor(Theme.findMatch.cgColor)
+                ctx.fill(CGRect(x: inset.left + CGFloat(m.x) * cw, y: top, width: CGFloat(m.w) * cw, height: ch))
+            }
             let baseline = top + fonts.ascent
             for t in r.texts { drawLine(t.line, ctx: ctx, x: inset.left + t.x, baseline: baseline) }
+            for m in segs where m.sel { drawSelectedMatch(m, buf: buf, ctx: ctx, top: top) }
             for d in r.decos {
                 ctx.setFillColor(d.color)
                 if d.underline > 0 {
@@ -191,7 +233,39 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
                 }
             }
         }
-        drawCursor(ctx: ctx, buf: buf)
+        if copyMode != nil { drawCopyCursor(ctx: ctx, buf: buf) } else { drawCursor(ctx: ctx, buf: buf) }
+    }
+
+    /// Copy mode's own cursor: an accent block outline, distinct from the shell's cursor.
+    private func drawCopyCursor(ctx: CGContext, buf: TerminalBuffer) {
+        guard let cm = copyMode else { return }
+        let y = cm.cursor.row - buf.topRow
+        guard y >= 0, y < buf.rows else { return }
+        let cw = fonts.cellWidth
+        let w = CGFloat(max(1, buf.cell(cm.cursor.col, y)?.2 ?? 1)) * cw
+        let rect = CGRect(x: inset.left + CGFloat(cm.cursor.col) * cw, y: inset.top + CGFloat(y) * fonts.cellHeight,
+                          width: w, height: fonts.cellHeight)
+        ctx.setFillColor(Theme.accent.withAlphaComponent(0.35).cgColor)
+        ctx.fill(rect)
+        ctx.setStrokeColor(Theme.accent.cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.stroke(rect.insetBy(dx: 0.75, dy: 0.75))
+    }
+
+    /// The selected find match: solid yellow with the cell text redrawn dark on top.
+    private func drawSelectedMatch(_ m: FindSegment, buf: TerminalBuffer, ctx: CGContext, top: CGFloat) {
+        let cw = fonts.cellWidth
+        ctx.setFillColor(Theme.findSelected.cgColor)
+        ctx.fill(CGRect(x: inset.left + CGFloat(m.x) * cw, y: top, width: CGFloat(m.w) * cw, height: fonts.cellHeight))
+        var x = m.x
+        while x < m.x + m.w {
+            guard let (g, st, w) = buf.cell(x, m.y) else { break }
+            if g != " " {
+                let line = makeLine(g, style: model.style(st), color: Theme.findSelectedText.cgColor, kern: 0)
+                drawLine(line, ctx: ctx, x: inset.left + CGFloat(x) * cw, baseline: top + fonts.ascent)
+            }
+            x += max(1, w)
+        }
     }
 
     private func drawLine(_ line: CTLine, ctx: CGContext, x: CGFloat, baseline: CGFloat) {
@@ -330,6 +404,18 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         model.send(Req.key(p, key: code, mods: KeyMap.mods(event.modifierFlags), text: text, action: action))
     }
 
+    // MARK: scrolling commands
+
+    func scroll(to edge: String) { if let p = paneID { model.send(Req.scroll(p, to: edge)) } }
+    func scroll(prompts: Int) { if let p = paneID { model.send(Req.scroll(p, prompts: prompts)) } }
+    /// Scrolls one page minus a line, so a line of context stays on screen.
+    func scrollPage(_ direction: Int) {
+        guard let p = paneID else { return }
+        let page = max(1, (buffer?.rows ?? 24) - 1)
+        if direction > 0, (buffer?.scrollOffset ?? 0) <= page { model.send(Req.scroll(p, to: "bottom")); return }
+        model.send(Req.scroll(p, lines: direction * page))
+    }
+
     private func jumpToBottomIfScrolled() {
         if let p = paneID, let b = buffer, b.scrollOffset > 0 {
             model.send(Req.scroll(p, lines: 0))
@@ -338,6 +424,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
 
     override func keyDown(with event: NSEvent) {
         guard let pane = paneID else { return }
+        if copyMode != nil { copyKeyDown(event); return }
         let flags = event.modifierFlags
 
         // macOS text-editing shortcuts (⌥← word left, ⌘← line start…): Settings → Shortcuts.
@@ -386,6 +473,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
 
     override func keyUp(with event: NSEvent) {
         if swallowKeyUp == event.keyCode { swallowKeyUp = nil; return }
+        if copyMode != nil { return }
         guard paneID != nil, !event.modifierFlags.contains(.command), markedText.length == 0,
               KeyMap.code(for: event) != nil else { return }
         sendKey(event, action: "release", text: nil)
@@ -402,7 +490,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         markedText = NSMutableAttributedString()
         if keyTextAccumulator != nil {
             keyTextAccumulator?.append(s)
-        } else if let p = paneID, !s.isEmpty {
+        } else if let p = paneID, !s.isEmpty, copyMode == nil {
             // Text inserted outside a key event (character viewer, dictation…).
             model.send(Req.input(p, s))
         }
@@ -450,6 +538,13 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
         let c = cellAt(p)
+        if var cm = copyMode, let buf = buffer {
+            // In copy mode a click moves the copy cursor.
+            cm.cursor = cm.clamp(CopyPos(buf.topRow + c.y, c.x), in: buf, preferLeft: true)
+            copyMode = cm
+            needsDisplay = true
+            return
+        }
         if event.clickCount == 2 { selectWord(at: c); return }
         if event.clickCount >= 3 {
             selAnchor = (0, c.y); selHead = (buffer?.cols ?? 0, c.y); needsDisplay = true; return
@@ -460,7 +555,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard selAnchor != nil else { return }
+        guard selAnchor != nil, copyMode == nil else { return }
         let p = convert(event.locationInWindow, from: nil)
         var c = cellAt(p)
         // Include the cell under the pointer when dragging right/down.
@@ -508,26 +603,28 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     @objc func copy(_ sender: Any?) {
+        if copyMode != nil { _ = handleCopyKey(.char("y")); return }
         guard let t = selectedText, !t.isEmpty else { NSSound.beep(); return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(t, forType: .string)
     }
 
     @objc func paste(_ sender: Any?) {
-        guard let p = paneID, let t = NSPasteboard.general.string(forType: .string), !t.isEmpty else { return }
+        guard copyMode == nil, let p = paneID, let t = NSPasteboard.general.string(forType: .string), !t.isEmpty else { return }
         jumpToBottomIfScrolled()
         model.send(Req.paste(p, t))
     }
 
     override func selectAll(_ sender: Any?) {
-        guard let buf = buffer else { return }
+        guard copyMode == nil, let buf = buffer else { return }
         selAnchor = (0, 0); selHead = (buf.cols, buf.rows - 1)
         needsDisplay = true
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(copy(_:)) { return normalizedSelection() != nil }
-        if item.action == #selector(paste(_:)) { return paneID != nil }
+        if item.action == #selector(copy(_:)) { return copyMode.map(\.hasSelection) ?? (normalizedSelection() != nil) }
+        if item.action == #selector(paste(_:)) { return paneID != nil && copyMode == nil }
+        if item.action == #selector(selectAll(_:)) { return copyMode == nil }
         return true
     }
 
@@ -540,5 +637,235 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         scrollAccum -= CGFloat(lines)
         // Wheel up (positive delta) → negative lines = into scrollback.
         model.send(Req.scroll(p, lines: -lines))
+    }
+
+    // MARK: copy mode
+
+    var isInCopyMode: Bool { copyMode != nil }
+    var canEnterCopyMode: Bool { paneID != nil && (buffer?.hasContent ?? false) }
+
+    /// Starts copy mode at the shell cursor (or the viewport's last row when scrolled back).
+    func enterCopyMode() {
+        guard copyMode == nil, paneID != nil, let buf = buffer, buf.hasContent else { NSSound.beep(); return }
+        clearSelection()
+        if markedText.length > 0 { inputContext?.discardMarkedText(); markedText = NSMutableAttributedString() }
+        buf.recordsHistory = true
+        let top = buf.topRow, c = buf.cursor
+        let start = buf.scrollOffset == 0 && c.y >= 0 && c.y < buf.rows
+            ? CopyPos(top + c.y, c.x) : CopyPos(top + buf.rows - 1, 0)
+        var cm = CopyModeState(cursor: start)
+        cm.cursor = cm.clamp(start, in: buf, preferLeft: true)
+        copyMode = cm
+        copyEntry = (top, buf.scrollOffset)
+        copyRequestedTop = nil
+        window?.makeFirstResponder(self)
+        updateCopyBadge()
+        needsDisplay = true
+    }
+
+    /// Leaves copy mode. With `restore`, the viewport goes back to where it was on entry
+    /// (the bottom if it was live then).
+    func exitCopyMode(restore: Bool = true) { exitCopyMode(restore: restore, buffer: buffer) }
+
+    private func exitCopyMode(restore: Bool, buffer buf: TerminalBuffer?) {
+        guard copyMode != nil else { return }
+        cancelSeek()
+        if restore, let e = copyEntry, let p = paneID, let buf {
+            if e.offset == 0 {
+                if buf.scrollOffset != 0 || copyRequestedTop != nil { model.send(Req.scroll(p, to: "bottom")) }
+            } else if e.top != copyViewTop {
+                model.send(Req.scroll(p, lines: e.top - copyViewTop))
+            }
+        }
+        copyMode = nil
+        copyEntry = nil
+        copyRequestedTop = nil
+        buf?.recordsHistory = false
+        updateCopyBadge()
+        needsDisplay = true
+    }
+
+    private func copyKeyDown(_ event: NSEvent) {
+        swallowKeyUp = event.keyCode // its release must not reach the shell either
+        guard let key = CopyKey(event: event) else { return }
+        _ = handleCopyKey(key)
+    }
+
+    /// Feeds one key to copy mode and carries out its effect.
+    @discardableResult
+    func handleCopyKey(_ key: CopyKey) -> CopyEffect? {
+        guard var cm = copyMode, let buf = buffer else { return nil }
+        if copySeek != nil { cancelSeek() }
+        let effect = cm.handle(key, in: buf)
+        copyMode = cm
+        switch effect {
+        case .none: break
+        case .beep: NSSound.beep()
+        case .exit: exitCopyMode(); return effect
+        case .yank(let t):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(t, forType: .string)
+            exitCopyMode()
+            return effect
+        case .search(let q, let forward): startSeek(q, forward: forward)
+        }
+        revealCopyCursor()
+        updateCopyBadge()
+        needsDisplay = true
+        return effect
+    }
+
+    /// The viewport top, counting a scroll we requested that hasn't arrived yet.
+    private var copyViewTop: Int {
+        if let r = copyRequestedTop, Date().timeIntervalSince(r.at) < 0.5 { return r.top }
+        return buffer?.topRow ?? 0
+    }
+
+    /// Scrolls the daemon's viewport so the copy cursor is on screen.
+    private func revealCopyCursor() {
+        guard let cm = copyMode, let buf = buffer, let p = paneID else { return }
+        let top = copyViewTop
+        guard let nt = CopyModeState.viewportTop(forCursorRow: cm.cursor.row, top: top, rows: buf.rows,
+                                                 maxTop: buf.scrollTotal) else { return }
+        if nt >= buf.scrollTotal { model.send(Req.scroll(p, to: "bottom")) }
+        else if nt == 0 { model.send(Req.scroll(p, to: "top")) }
+        else { model.send(Req.scroll(p, lines: nt - top)) }
+        copyRequestedTop = (nt, Date())
+    }
+
+    private func copyScreenUpdated() {
+        guard let buf = buffer else { return }
+        if let r = copyRequestedTop, r.top == buf.topRow { copyRequestedTop = nil }
+        if copySeek != nil { seekScreenUpdated() }
+        needsDisplay = true
+    }
+
+    private func updateCopyBadge() {
+        copyBadge.isHidden = copyMode == nil
+        copyBadge.text = copyMode?.status ?? ""
+        positionCopyBadge()
+    }
+
+    private func positionCopyBadge() {
+        guard !copyBadge.isHidden else { return }
+        let s = copyBadge.fittingSize
+        copyBadge.frame = NSRect(x: bounds.width - s.width - inset.right, y: bounds.height - s.height - 6,
+                                 width: s.width, height: s.height)
+    }
+
+    // MARK: copy-mode search in the daemon (rows not cached yet)
+
+    /// Walks the daemon's find matches (newest first) for the nearest one past `from`.
+    private struct CopySeek {
+        var query: String
+        var forward: Bool
+        var from: CopyPos
+        var expect = 1
+        var candidate: Int?
+        var final = false
+        /// End the daemon's find afterwards (it wasn't active before).
+        var endFind: Bool
+        var steps = 0
+    }
+
+    private static let seekLimit = 2000
+
+    private func startSeek(_ q: String, forward: Bool) {
+        guard let p = paneID, let cm = copyMode, let buf = buffer else { return }
+        copySeek = CopySeek(query: q, forward: forward, from: cm.cursor, endFind: buf.find == nil)
+        copyRequestedTop = nil
+        model.send(Req.find(p, query: q, index: 1))
+    }
+
+    private func seekScreenUpdated() {
+        guard var s = copySeek, let buf = buffer, let p = paneID,
+              let f = buf.find, f.query == s.query else { return }
+        if f.total == 0 { finishSeek(nil); return }
+        guard f.selected == s.expect else { return }
+        guard let seg = f.matches.first(where: { $0.sel }) else { finishSeek(nil); return }
+        let pos = CopyPos(buf.topRow + seg.y, seg.x)
+        s.steps += 1
+        if s.final { finishSeek(pos); return }
+        let more = f.selected < f.total && s.steps < Self.seekLimit
+        if s.forward {
+            // Newest first: the last match still below `from` is the nearest one.
+            if pos > s.from {
+                s.candidate = f.selected
+                if more { s.expect += 1; copySeek = s; model.send(Req.find(p, query: s.query, index: s.expect)); return }
+            }
+            guard let c = s.candidate else { finishSeek(nil); return }
+            if c == f.selected { finishSeek(pos); return }
+            s.final = true; s.expect = c; copySeek = s
+            model.send(Req.find(p, query: s.query, index: c))
+        } else {
+            if pos < s.from { finishSeek(pos); return }
+            guard more else { finishSeek(nil); return }
+            s.expect += 1; copySeek = s
+            model.send(Req.find(p, query: s.query, index: s.expect))
+        }
+    }
+
+    private func finishSeek(_ pos: CopyPos?) {
+        guard let s = copySeek else { return }
+        copySeek = nil
+        if s.endFind, let p = paneID { model.send(Req.find(p, query: "")) }
+        if let pos, var cm = copyMode, let buf = buffer {
+            cm.cursor = cm.clamp(pos, in: buf, preferLeft: true)
+            copyMode = cm
+            revealCopyCursor()
+        } else {
+            NSSound.beep()
+        }
+        updateCopyBadge()
+        needsDisplay = true
+    }
+
+    private func cancelSeek() {
+        guard let s = copySeek else { return }
+        copySeek = nil
+        if s.endFind, let p = paneID { model.send(Req.find(p, query: "")) }
+    }
+
+    // MARK: Quick Look
+
+    /// Previews the files and file URLs on screen in QLPreviewPanel; ⌘Y again closes it.
+    func quickLookLinks() {
+        if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible {
+            panel.orderOut(nil)
+            return
+        }
+        guard let buf = buffer, buf.hasContent else { NSSound.beep(); return }
+        let lines = LinkDetector.joinWrapped((0..<buf.rows).map { buf.cells($0) }, cols: buf.cols)
+        let urls = LinkDetector.previewURLs(lines: lines, cwd: model.pane(paneID)?.cwd, home: NSHomeDirectory(),
+                                            exists: LinkDetector.fileExists)
+        guard !urls.isEmpty, let panel = QLPreviewPanel.shared() else { NSSound.beep(); return }
+        quickLookItems = QuickLookItems(urls)
+        window?.makeFirstResponder(self)
+        panel.updateController()
+        panel.reloadData()
+        panel.currentPreviewItemIndex = 0
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { quickLookItems != nil }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = quickLookItems
+        panel.delegate = quickLookItems
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
+        quickLookItems = nil
+    }
+
+    // MARK: Insert Path
+
+    /// Pastes `paths`, shell-quoted and space-separated, into the pane.
+    func insertPaths(_ paths: [String]) {
+        guard copyMode == nil, let p = paneID, !paths.isEmpty else { return }
+        model.send(Req.paste(p, ShellQuote.insertionText(paths)))
+        window?.makeFirstResponder(self)
     }
 }

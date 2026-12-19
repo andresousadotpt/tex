@@ -39,7 +39,7 @@ final class Updater: NSObject, NSMenuItemValidation {
 
     /// A "Check for Updates…" item wired to the shared updater (disabled when Sparkle is off).
     static func menuItem() -> NSMenuItem {
-        let i = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+        let i = ShortcutStore.shared.menuItem("check-updates") // ⇧⌘U, as in Rex
         i.target = shared
         i.isEnabled = shared.canCheckForUpdates
         return i

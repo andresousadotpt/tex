@@ -35,13 +35,14 @@ final class LayoutNode: Codable {
     }
 
     /// Splits the leaf `id`, putting `newID` right of / below it.
-    func split(_ id: String, with newID: String, vertical v: Bool) {
+    /// Splits leaf `id`; the new pane goes after it (right/below), or before it (left/above).
+    func split(_ id: String, with newID: String, vertical v: Bool, before: Bool = false) {
         guard let n = leafNode(id) else { return }
-        let old = LayoutNode(pane: id)
+        let old = LayoutNode(pane: id), new = LayoutNode(pane: newID)
         n.paneID = nil
         n.vertical = v
         n.ratio = 0.5
-        n.children = [old, LayoutNode(pane: newID)]
+        n.children = before ? [new, old] : [old, new]
     }
 
     func replace(_ id: String, with newID: String) { leafNode(id)?.paneID = newID }
@@ -77,8 +78,87 @@ final class LayoutNode: Codable {
     enum CodingKeys: String, CodingKey { case paneID = "pane", vertical, ratio, children }
 }
 
+/// A direction in flipped view coordinates (up is -y).
+enum PaneDirection: CaseIterable {
+    case left, right, up, down
+
+    var dx: CGFloat { self == .left ? -1 : self == .right ? 1 : 0 }
+    var dy: CGFloat { self == .up ? -1 : self == .down ? 1 : 0 }
+}
+
+enum PaneGeometry {
+    /// Splits `r` into two children with a `gutter` between them, as SplitContainerView draws them.
+    static func splitRects(_ r: NSRect, vertical: Bool, ratio: Double, gutter g: CGFloat) -> (NSRect, NSRect) {
+        let ratio = CGFloat(min(max(ratio, 0.1), 0.9))
+        if vertical {
+            let h1 = ((r.height - g) * ratio).rounded()
+            let a = NSRect(x: r.minX, y: r.minY, width: r.width, height: h1)
+            return (a, NSRect(x: r.minX, y: a.maxY + g, width: r.width, height: r.height - h1 - g))
+        }
+        let w1 = ((r.width - g) * ratio).rounded()
+        let a = NSRect(x: r.minX, y: r.minY, width: w1, height: r.height)
+        return (a, NSRect(x: a.maxX + g, y: r.minY, width: r.width - w1 - g, height: r.height))
+    }
+
+    /// The nearest frame that lies entirely in `direction` from `cur`. Frames that overlap
+    /// `cur` on the other axis win over those that don't, then the closest centre wins
+    /// (ties broken by id, so the result is deterministic).
+    static func neighbor(of cur: NSRect, among frames: [String: NSRect], excluding self_: String?,
+                         _ d: PaneDirection) -> String? {
+        var best: (id: String, dist: CGFloat)?
+        for (id, r) in frames where id != self_ {
+            let ahead: Bool
+            switch d {
+            case .right: ahead = r.minX >= cur.maxX - 1
+            case .left: ahead = r.maxX <= cur.minX + 1
+            case .down: ahead = r.minY >= cur.maxY - 1
+            case .up: ahead = r.maxY <= cur.minY + 1
+            }
+            guard ahead else { continue }
+            let overlap = d.dx != 0 ? min(r.maxY, cur.maxY) - max(r.minY, cur.minY)
+                                    : min(r.maxX, cur.maxX) - max(r.minX, cur.minX)
+            let dist = hypot(r.midX - cur.midX, r.midY - cur.midY) + (overlap > 0 ? 0 : 10_000)
+            if best == nil || dist < best!.dist || (dist == best!.dist && id < best!.id) { best = (id, dist) }
+        }
+        return best?.id
+    }
+}
+
+extension LayoutNode {
+    /// Every leaf's frame when the tree is laid out in `r`.
+    func frames(in r: NSRect, gutter: CGFloat = Theme.cardMargin) -> [String: NSRect] {
+        if let id = paneID { return [id: r] }
+        guard children.count == 2 else { return [:] }
+        let (a, b) = PaneGeometry.splitRects(r, vertical: vertical, ratio: ratio, gutter: gutter)
+        return children[0].frames(in: a, gutter: gutter).merging(children[1].frames(in: b, gutter: gutter)) { x, _ in x }
+    }
+
+    /// Swaps two leaves' panes. Returns false if either is missing.
+    @discardableResult
+    func swap(_ a: String, _ b: String) -> Bool {
+        guard a != b, let na = leafNode(a), let nb = leafNode(b) else { return false }
+        na.paneID = b
+        nb.paneID = a
+        return true
+    }
+
+    /// The pane next to `id` in direction `d` when laid out in `area`.
+    func neighbor(of id: String, _ d: PaneDirection, in area: NSRect) -> String? {
+        let f = frames(in: area)
+        guard let cur = f[id] else { return nil }
+        return PaneGeometry.neighbor(of: cur, among: f, excluding: id, d)
+    }
+
+    /// Moves `id` one step in direction `d` by swapping it with its neighbour there.
+    @discardableResult
+    func move(_ id: String, _ d: PaneDirection, in area: NSRect) -> Bool {
+        guard let other = neighbor(of: id, d, in: area) else { return false }
+        return swap(id, other)
+    }
+}
+
 /// One terminal card: rounded inset, one-line header, terminal below.
-final class PaneCardView: NSView {
+final class PaneCardView: NSView, ThemeRefreshing {
     let terminal = TerminalView(frame: .zero)
     let header = PaneHeaderView(frame: .zero)
     var pane: Pane? { didSet { header.pane = pane; updateButtons() } }
@@ -87,6 +167,9 @@ final class PaneCardView: NSView {
     var onSplitRight: (() -> Void)?
     var onSplitDown: (() -> Void)?
     var onZoom: (() -> Void)?
+    /// The find pill; created on first ⌘F.
+    private(set) var findBar: FindBar?
+    var isFinding: Bool { findBar?.isHidden == false }
     private var buttons: [NSButton] = []
     private var hovering = false
     private var tracking: NSTrackingArea?
@@ -119,9 +202,58 @@ final class PaneCardView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Opens (or refocuses) the find pill and tells the daemon about its query.
+    func openFind(query: String? = nil, index: Int? = nil) {
+        let bar = findBar ?? makeFindBar()
+        let wasHidden = bar.isHidden
+        bar.isHidden = false
+        if let query { bar.field.stringValue = query }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        bar.focus()
+        let q = bar.field.stringValue
+        if let p = terminal.paneID, !q.isEmpty, wasHidden || query != nil || index != nil {
+            AppModel.shared.send(Req.find(p, query: q, index: index))
+        }
+        bar.update(AppModel.shared.buffer(for: terminal.paneID ?? "").find)
+    }
+
+    func findStep(_ step: String) {
+        guard let bar = findBar, !bar.isHidden, let p = terminal.paneID, !bar.field.stringValue.isEmpty else { return }
+        AppModel.shared.send(Req.find(p, query: bar.field.stringValue, step: step))
+    }
+
+    func closeFind() {
+        guard let bar = findBar, !bar.isHidden else { return }
+        bar.isHidden = true
+        if let p = terminal.paneID { AppModel.shared.send(Req.find(p, query: "")) }
+        window?.makeFirstResponder(terminal)
+    }
+
+    private func makeFindBar() -> FindBar {
+        let bar = FindBar(frame: NSRect(origin: .zero, size: FindBar.size))
+        bar.isHidden = true
+        bar.onQuery = { [weak self] q in
+            guard let p = self?.terminal.paneID else { return }
+            AppModel.shared.send(Req.find(p, query: q))
+        }
+        bar.onStep = { [weak self] step in self?.findStep(step) }
+        bar.onClose = { [weak self] in self?.closeFind() }
+        terminal.onFindChanged = { [weak bar] f in bar?.update(f) }
+        addSubview(bar)
+        findBar = bar
+        return bar
+    }
+
     @objc private func splitRight() { onSplitRight?() }
     @objc private func splitDown() { onSplitDown?() }
     @objc private func zoom() { onZoom?() }
+
+    func refreshTheme() {
+        layer?.backgroundColor = Theme.cardBG.cgColor
+        updateBorder()
+        for b in buttons { b.contentTintColor = Theme.textFaint }
+    }
 
     private func updateBorder() {
         layer?.borderColor = focused ? Theme.accent.withAlphaComponent(0.35).cgColor : Theme.cardBorder.cgColor
@@ -149,6 +281,10 @@ final class PaneCardView: NSView {
         let h = Theme.cardHeader
         terminal.frame = NSRect(x: 0, y: h - 4, width: bounds.width, height: max(0, bounds.height - h + 4))
         header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: h - 4)
+        if let bar = findBar {
+            let w = min(FindBar.size.width, max(160, bounds.width - 24))
+            bar.frame = NSRect(x: bounds.width - w - 12, y: h + 2, width: w, height: FindBar.size.height)
+        }
         var x = bounds.width - 14
         for b in buttons.reversed() {
             b.frame = NSRect(x: x - 18, y: 8, width: 18, height: 18)
@@ -246,20 +382,11 @@ final class SplitContainerView: NSView {
             return
         }
         let g = Theme.cardMargin
-        let ratio = CGFloat(min(max(n.ratio, 0.1), 0.9))
-        if n.vertical {
-            let h1 = ((r.height - g) * ratio).rounded()
-            let a = NSRect(x: r.minX, y: r.minY, width: r.width, height: h1)
-            let b = NSRect(x: r.minX, y: a.maxY + g, width: r.width, height: r.height - h1 - g)
-            gutters.append((NSRect(x: r.minX, y: a.maxY, width: r.width, height: g), n, r))
-            place(n.children[0], in: a); place(n.children[1], in: b)
-        } else {
-            let w1 = ((r.width - g) * ratio).rounded()
-            let a = NSRect(x: r.minX, y: r.minY, width: w1, height: r.height)
-            let b = NSRect(x: a.maxX + g, y: r.minY, width: r.width - w1 - g, height: r.height)
-            gutters.append((NSRect(x: a.maxX, y: r.minY, width: g, height: r.height), n, r))
-            place(n.children[0], in: a); place(n.children[1], in: b)
-        }
+        let (a, b) = PaneGeometry.splitRects(r, vertical: n.vertical, ratio: n.ratio, gutter: g)
+        let gutter = n.vertical ? NSRect(x: r.minX, y: a.maxY, width: r.width, height: g)
+                                : NSRect(x: a.maxX, y: r.minY, width: g, height: r.height)
+        gutters.append((gutter, n, r))
+        place(n.children[0], in: a); place(n.children[1], in: b)
     }
 
     override func resetCursorRects() {

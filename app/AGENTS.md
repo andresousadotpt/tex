@@ -11,10 +11,17 @@ the root `AGENTS.md` and doesn't repeat it.
 | `Sources/TexApp/SpawnGuard.swift` | Spawn safety: never spawn our own executable (realpath + inode), once per launch, `TEX_SPAWNED_BY`. |
 | `Sources/TexApp/main.swift` | Entry point, plus the dev-only `TEX_UI_DEMO` hook. |
 | `Sources/TexApp/*View*.swift`, `MainWindowController.swift`, … | UI. It follows `design/*.png`. |
-| `Sources/TexApp/Shortcuts.swift` | Shortcut table (menu commands + terminal text editing), user overrides in UserDefaults `shortcuts.v1`. Menu items get their keys from it; add new commands there, not as hard-coded key equivalents. |
-| `Sources/TexApp/SettingsView.swift` | Settings window: texd, General, Terminal, Shortcuts (key recorder). |
-| `Tests/TexAppTests/` | 24 XCTest tests: `SpawnGuardTests` (13), `FixtureTests` (5, decode `protocol/fixtures/`), `ShortcutTests` (6). |
+| `Sources/TexApp/Shortcuts.swift` | Shortcut table (menu commands + terminal text editing), user overrides in UserDefaults `shortcuts.v1`. Defaults follow Rex 1.0.1's keymap. Menu items get their keys from it; add new commands there, not as hard-coded key equivalents. Tab combos (⌃⇥) go through a key monitor because menus can't match them. |
+| `Sources/TexApp/SettingsView.swift` | Settings window: texd, General, Appearance, Terminal, Shortcuts (key recorder). |
+| `Sources/TexApp/Appearance.swift`, `Theme.swift` | Themes (Tex default, Rex) and interface style (Classic/Glass), UserDefaults `appearance.theme`/`appearance.style`. Read colours through `Theme`/`Color.tex*`, never hard-coded hex; AppKit views that cache colours adopt `ThemeRefreshing`. The terminal colours go to the daemon with `set_theme`. |
+| `Tests/TexAppTests/` | XCTest: `SpawnGuardTests`, `FixtureTests` (decode `protocol/fixtures/`, request shapes), `ShortcutTests`, `FindTests`, `UndoCloseTests`, `LayoutTests`, `TerminalToolsTests`, `NavigationTests`, and more. Run `swift test --package-path app` for the current count. |
+| `Sources/TexApp/UndoClose.swift` | ⇧⌘T reopen closed pane/session (`close_pane`/`close_session`/`undo_close`; layout position restore). |
+| `Sources/TexApp/FloatingPanes.swift`, `FloatingLayout.swift`, `FloatingPaneView.swift` | ⌥⌘↵ floating panes, minimize capsules, ⌥⇧⌘arrows move pane. |
+| `Sources/TexApp/TerminalTools.swift`, `CopyMode.swift`, `QuickLook.swift`, `PathInsert.swift` | ⇧⌘C copy mode (vi keys), ⌘Y Quick Look of paths on screen, ⌃⌘I insert path. |
+| `Sources/TexApp/Navigation.swift`, `NavigationModels.swift`, `ActivitySidebar.swift` | ⌘-hold session badges, ⌥⌘[ ] focus history, ⌘. activity sidebar, ⌘P go to pane, ⌥⌘F sidebar filter, ⌥⌘U unread. |
+| `Sources/TexApp/FindBar.swift`, `FindAllView.swift` | ⌘F find pill on a pane and the ⇧⌘F Find in All Sessions panel. The daemon does the searching (`find`, `find_all` in `PROTOCOL.md`). |
 | `Sources/TexApp/Updater.swift` | Sparkle 2 in-app updates (see "Updates (Sparkle)"). |
+| `Sources/TexApp/FullDiskAccess.swift`, `PermissionsOnboarding.swift` | Full Disk Access: status probe (opens, never reads, a TCC-protected file), first-run/revoked onboarding window (UserDefaults `onboarding.fda.v1`, `onboarding.fda.lastStatus`; never with `TEX_UI_DEMO`, in debug builds only with `TEX_FDA_ONBOARDING=1`), and the guided System Settings flow with the floating drag-Tex panel. Tests: `FullDiskAccessTests`. |
 | `scripts/bundle.sh` | Builds `build/Tex.app`: the app goes in `Contents/MacOS/Tex`, the CLI in `Contents/Helpers/tex`, Sparkle in `Contents/Frameworks/`. |
 | `scripts/codesign.sh` | Signs the bundle inside-out (Sparkle pieces, `Helpers/tex`, app), no `--deep`. `--runtime` adds hardened runtime + timestamp (Developer ID only). |
 | `scripts/safe-run.sh` | **The only allowed way to launch the app.** |

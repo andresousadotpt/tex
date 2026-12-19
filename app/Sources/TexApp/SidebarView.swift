@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct SidebarActions {
     var select: (String) -> Void
@@ -26,18 +25,23 @@ struct SidebarView: View {
 
     @FocusState private var filterFocused: Bool
     /// The tab being dragged, and where it would land.
-    @State private var dragging: TabDrag?
-    @State private var dropTarget: TabDropTarget?
+    @State private var drag: TabDrag?
+    @State private var preview: TabPreview?
+    /// Item frames in the list, read when a drag starts. Not observed: they change on
+    /// every layout and nothing draws from them.
+    @State private var frames = FrameStore()
 
     private var nav: NavState { NavState.of(ui) }
 
     var body: some View {
         let rows = SidebarFilter.apply(nav.filterText, to: model.sessions)
+        let shown = arranged(rows.map { ($0.session, PaneGroups.rows($0.panes, groups: ui.paneGroups[$0.session.id] ?? [])) })
+        let items = sidebarItems(shown)
         VStack(spacing: 0) {
             toolbar
             if nav.filterVisible { filterField }
             ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     if model.loaded && model.sessions.isEmpty {
                         Text("No sessions yet")
                             .font(.system(size: 12.5))
@@ -49,48 +53,22 @@ struct SidebarView: View {
                             .foregroundStyle(Color.texFaint)
                             .padding(.leading, 18).padding(.top, 14)
                     }
-                    ForEach(rows, id: \.session.id) { row in
-                        let s = row.session
-                        let groups = ui.paneGroups[s.id] ?? []
-                        // Drops are worked out over every tab of the session, so a filter
-                        // never hides where a tab really lands.
-                        let allTabs = PaneGroups.rows(s.panes, groups: groups).map { $0.panes.map(\.id) }
-                        sessionHeader(s, first: s.id == rows.first?.session.id)
-                            .onDrop(of: [.text], delegate: TabDropDelegate(
-                                sessionID: s.id, tabOf: tabOf, tab: allTabs.first ?? [], next: allTabs.first, headerDrop: true,
-                                dragging: $dragging, target: $dropTarget, move: actions.moveTab))
-                        let badges = slotBadges(s)
-                        ForEach(PaneGroups.rows(row.panes, groups: groups)) { r in
-                            if let p = PaneGroups.representative(r, focused: ui.focusedPaneID) {
-                                let ids = r.panes.map(\.id)
-                                let next = allTabs.firstIndex(of: ids).flatMap { $0 + 1 < allTabs.count ? allTabs[$0 + 1] : nil }
-                                PaneRow(model: model, pane: p, count: r.panes.count,
-                                        selected: r.panes.contains { $0.id == ui.focusedPaneID },
-                                        badge: badges[r.id])
-                                    .overlay(alignment: dropTarget?.above == false ? .bottom : .top) {
-                                        if dropTarget?.tab == ids { DropLine() }
-                                    }
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { actions.select(p.id) }
-                                    .onMiddleClick { actions.closeTab(r.panes) }
-                                    .onDrag {
-                                        dragging = TabDrag(sessionID: s.id, tab: ids)
-                                        return NSItemProvider(object: p.id as NSString)
-                                    }
-                                    .onDrop(of: [.text], delegate: TabDropDelegate(
-                                        sessionID: s.id, tabOf: tabOf, tab: ids, next: next, headerDrop: false,
-                                        dragging: $dragging, target: $dropTarget, move: actions.moveTab))
-                                    .contextMenu {
-                                        Button("Show") { actions.select(p.id) }
-                                        Button("Rename…") { actions.renamePane(p) }
-                                        Button("New Tab in “\(s.name)”") { actions.newPaneIn(s.id) }
-                                        Divider()
-                                        Button(p.isRunning ? "Stop Pane" : "Remove Pane") { actions.killPane(p.id) }
-                                    }
+                    ForEach(items) { item in
+                        Group {
+                            switch item {
+                            case let .header(sess, first):
+                                sessionHeader(sess, first: first)
+                            case let .tab(sess, r, badge):
+                                tabRow(sess, r, badge: badge, items: items)
                             }
+                        }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: {
+                            frames.rects[item.id] = $0
                         }
                     }
                 }
+                .coordinateSpace(name: Self.listSpace)
+                .overlay(alignment: .topLeading) { liftedRow(shown) }
                 .padding(.bottom, 12)
             }
             footer
@@ -98,6 +76,144 @@ struct SidebarView: View {
         .frame(width: Theme.sidebarWidth)
         .background(Color.texWindow)
         .ignoresSafeArea()
+        // The daemon's new order arrived: the list now shows it on its own.
+        .onChange(of: model.sessions.flatMap { [$0.id] + $0.panes.map(\.id) }) {
+            if drag?.settling ?? true { preview = nil }
+        }
+    }
+
+    private func tabRow(_ s: Session, _ r: PaneGroups.Row, badge: String?, items: [SidebarItem]) -> some View {
+        let ids = r.panes.map(\.id)
+        let p = PaneGroups.representative(r, focused: ui.focusedPaneID) ?? r.panes[0]
+        return PaneRow(model: model, pane: p, count: r.panes.count,
+                       selected: r.panes.contains { $0.id == ui.focusedPaneID },
+                       badge: badge, hoverable: drag == nil, close: { actions.closeTab(r.panes) })
+            // The dragged tab leaves a gap where it would land; the lifted copy is drawn over
+            // the list. Not quite 0: a fully transparent view stops getting its own drag.
+            .opacity(drag?.tab == ids ? 0.001 : 1)
+            .contentShape(Rectangle())
+            .onTapGesture { actions.select(p.id) }
+            .onMiddleClick { actions.closeTab(r.panes) }
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.listSpace))
+                .onChanged { dragMoved(s.id, ids, $0, items: items) }
+                .onEnded { _ in dragEnded() })
+            .contextMenu {
+                Button("Show") { actions.select(p.id) }
+                Button("Rename…") { actions.renamePane(p) }
+                Button("New Tab in “\(s.name)”") { actions.newPaneIn(s.id) }
+                Divider()
+                Button(p.isRunning ? "Stop Pane" : "Remove Pane") { actions.killPane(p.id) }
+            }
+    }
+
+    /// Headers and tab rows, in the order the sidebar shows them.
+    private func sidebarItems(_ shown: [(Session, [PaneGroups.Row])]) -> [SidebarItem] {
+        var out: [SidebarItem] = []
+        for (i, (s, tabs)) in shown.enumerated() {
+            out.append(.header(s, first: i == 0))
+            let badges = slotBadges(s)
+            out += tabs.map { .tab(s, $0, badge: badges[$0.id]) }
+        }
+        return out
+    }
+
+    // MARK: Dragging tabs
+    //
+    // Like Rex's `SidebarView+TabDrag`: no system drag session. The row lifts off and follows
+    // the pointer exactly, its place in the list becomes a gap, and the other rows spring out
+    // of the way as the gap moves to the slot nearest the lifted row. On release the row
+    // settles into the gap right away and the new order shows at once; the daemon's
+    // `move_panes` catches up behind it.
+
+    private static let listSpace = "sidebarList"
+    private static let spring = Animation.spring(response: 0.26, dampingFraction: 0.86)
+
+    /// `lists` (tabs per session) with the dragged tab moved to the preview slot.
+    private func arranged(_ lists: [(Session, [PaneGroups.Row])]) -> [(Session, [PaneGroups.Row])] {
+        guard let p = preview else { return lists }
+        var moved: PaneGroups.Row?
+        var out = lists.map { s, tabs in
+            (s, tabs.filter { r in
+                guard r.panes.map(\.id) == p.tab else { return true }
+                moved = r
+                return false
+            })
+        }
+        guard let moved, let i = out.firstIndex(where: { $0.0.id == p.session }) else { return lists }
+        let at = p.before.flatMap { b in out[i].1.firstIndex { $0.panes.map(\.id) == b } } ?? out[i].1.count
+        out[i].1.insert(moved, at: at)
+        return out
+    }
+
+    /// Every tab of session `id` (pane ids), in the daemon's order, ignoring the filter.
+    private func tabsOf(_ id: String) -> [[String]] {
+        guard let s = model.session(id) else { return [] }
+        return PaneGroups.rows(s.panes, groups: ui.paneGroups[s.id] ?? []).map { $0.panes.map(\.id) }
+    }
+
+    private func dragMoved(_ sid: String, _ ids: [String], _ v: DragGesture.Value, items: [SidebarItem]) {
+        if drag == nil {
+            // Measure the list as it is now; slots stay fixed for the whole drag.
+            let layout: [SidebarDragLayout.Item] = items.compactMap { it in
+                guard let f = frames.rects[it.id] else { return nil }
+                switch it {
+                case let .header(s, _): return .init(session: s.id, tab: nil, minY: f.minY, height: f.height)
+                case let .tab(s, r, _): return .init(session: s.id, tab: r.panes.map(\.id), minY: f.minY, height: f.height)
+                }
+            }
+            guard let f = frames.rects["tab:" + (ids.first ?? "")], layout.count == items.count else { return }
+            let bottom = (layout.last.map { $0.minY + $0.height } ?? f.maxY) - f.height
+            drag = TabDrag(sessionID: sid, tab: ids, height: f.height, grab: v.startLocation.y - f.minY,
+                           top: f.minY, minTop: layout.first?.minY ?? 0, maxTop: bottom,
+                           slots: SidebarDragLayout.slots(layout, dragged: ids))
+        }
+        guard var d = drag, !d.settling else { return }
+        d.top = min(max(v.location.y - d.grab, d.minTop), d.maxTop)
+        drag = d
+        guard let slot = SidebarDragLayout.nearest(d.slots, top: d.top) else { return }
+        let p = TabPreview(tab: d.tab, session: slot.session, before: slot.before)
+        guard preview != p else { return }
+        if preview != nil {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        withAnimation(Self.spring) { preview = p }
+    }
+
+    private func dragEnded() {
+        guard var d = drag, !d.settling else { return }
+        let p = preview
+        let slot = d.slots.first { $0.session == p?.session && $0.before == p?.before }
+        d.settling = true
+        drag = d
+        if let p {
+            let all = tabsOf(d.sessionID)
+            let next = all.firstIndex(of: d.tab).flatMap { $0 + 1 < all.count ? all[$0 + 1] : nil }
+            if p.session != d.sessionID || p.before != next {
+                actions.moveTab(d.tab, p.before, d.sessionID, p.session)
+            }
+        }
+        withAnimation(Self.spring) { drag?.top = slot?.y ?? d.top } completion: {
+            drag = nil
+            // The daemon's order normally arrives first and clears this (see onChange).
+            // If the move was refused, the tab goes back.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                if drag == nil, preview == p { withAnimation(Self.spring) { preview = nil } }
+            }
+        }
+    }
+
+    /// The copy of the dragged row that follows the pointer.
+    @ViewBuilder private func liftedRow(_ shown: [(Session, [PaneGroups.Row])]) -> some View {
+        if let d = drag, let r = shown.lazy.flatMap(\.1).first(where: { $0.panes.map(\.id) == d.tab }),
+           let p = PaneGroups.representative(r, focused: ui.focusedPaneID) ?? r.panes.first {
+            PaneRow(model: model, pane: p, count: r.panes.count,
+                    selected: r.panes.contains { $0.id == ui.focusedPaneID }, hoverable: false, lifted: !d.settling)
+                .frame(maxWidth: .infinity)
+                .frame(height: d.height)
+                .shadow(color: .black.opacity(d.settling ? 0 : 0.3), radius: 8, y: 3)
+                .offset(y: d.top)
+                .allowsHitTesting(false)
+        }
     }
 
     /// ⌥⌘F. Hidden until used; Esc (handled in Navigation.swift) clears it and returns to the terminal.
@@ -167,14 +283,6 @@ struct SidebarView: View {
         .help(help)
     }
 
-    /// The tab (session id, pane ids in layout order) that holds pane `id`, over every
-    /// session, as the sidebar shows it right now.
-    private func tabOf(_ id: String) -> (String, [String])? {
-        guard let s = model.sessions.first(where: { $0.panes.contains { $0.id == id } }) else { return nil }
-        let row = PaneGroups.rows(s.panes, groups: ui.paneGroups[s.id] ?? []).first { $0.panes.contains { $0.id == id } }
-        return row.map { (s.id, $0.panes.map(\.id)) }
-    }
-
     /// ⌘ held: the ⌘1…⌘9 badge for each tab of the current session, by row id. Counted over
     /// all of the session's tabs, so a sidebar filter doesn't renumber them.
     private func slotBadges(_ s: Session) -> [String: String] {
@@ -232,81 +340,43 @@ struct SidebarView: View {
     }
 }
 
-/// A tab being dragged in the sidebar.
-struct TabDrag: Equatable {
+/// A tab being dragged in the sidebar, in the list's coordinates.
+struct TabDrag {
     var sessionID: String
     var tab: [String]
+    var height: CGFloat
+    /// Pointer y minus the row's top when the drag started.
+    var grab: CGFloat
+    /// Where the lifted row's top is now, kept inside the list.
+    var top: CGFloat
+    var minTop: CGFloat
+    var maxTop: CGFloat
+    var slots: [SidebarDragLayout.Slot]
+    /// Released: the row is easing into its slot.
+    var settling = false
 }
 
-/// Where a dragged tab would land: above or below the tab with these pane ids.
-struct TabDropTarget: Equatable {
+final class FrameStore {
+    var rects: [String: CGRect] = [:]
+}
+
+/// Where a dragged tab would land: in session `session`, in front of the tab `before`
+/// (nil = at the end).
+struct TabPreview: Equatable {
     var tab: [String]
-    var above: Bool
+    var session: String
+    var before: [String]?
 }
 
-/// The accent line between rows that shows where a dragged tab lands.
-private struct DropLine: View {
-    var body: some View {
-        Capsule().fill(Color.texAccent)
-            .frame(height: 2)
-            .padding(.horizontal, 12)
-            .allowsHitTesting(false)
-    }
-}
+private enum SidebarItem: Identifiable {
+    case header(Session, first: Bool)
+    case tab(Session, PaneGroups.Row, badge: String?)
 
-/// Drops on a tab row (upper half = in front of it, lower half = after it) or on a
-/// session header (in front of its first tab). A tab dropped in another session moves
-/// there (the daemon's `move_panes` with `session_id`).
-///
-/// SwiftUI tells nobody when a drag is cancelled, so `dragging` can be stale. It only
-/// drives the hover feedback; the drop itself moves the tab that holds the dragged pane id,
-/// looked up when it lands.
-private struct TabDropDelegate: DropDelegate {
-    /// The session this row or header belongs to: where the tab goes.
-    let sessionID: String
-    /// The tab (session, pane ids) that holds a pane, over every session.
-    let tabOf: (String) -> (String, [String])?
-    /// This row's tab (for a header: the session's first tab).
-    let tab: [String]
-    /// The tab after this row in the session, nil for the last.
-    let next: [String]?
-    let headerDrop: Bool
-    @Binding var dragging: TabDrag?
-    @Binding var target: TabDropTarget?
-    let move: ([String], [String]?, String, String) -> Void
-
-    /// PaneRow's height including its padding.
-    private static let rowHeight: CGFloat = 30
-
-    private func above(_ info: DropInfo) -> Bool { headerDrop || info.location.y < Self.rowHeight / 2 }
-
-    func validateDrop(info: DropInfo) -> Bool { dragging != nil && !tab.isEmpty }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        guard validateDrop(info: info) else { return DropProposal(operation: .forbidden) }
-        let t = TabDropTarget(tab: tab, above: above(info))
-        if target != t { target = t }
-        return DropProposal(operation: .move)
-    }
-
-    func dropExited(info: DropInfo) {
-        if target?.tab == tab { target = nil }
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        let before = above(info) ? tab : next
-        dragging = nil
-        target = nil
-        guard let provider = info.itemProviders(for: [.text]).first else { return false }
-        let tabOf = tabOf, dst = sessionID, move = move
-        _ = provider.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let id = obj as? String else { return }
-            DispatchQueue.main.async {
-                guard let t = tabOf(id), t.1 != before else { return }
-                move(t.1, before, t.0, dst)
-            }
+    var id: String {
+        switch self {
+        case let .header(s, _): "session:" + s.id
+        case let .tab(_, r, _): "tab:" + r.id
         }
-        return true
     }
 }
 
@@ -318,6 +388,16 @@ struct PaneRow: View {
     let selected: Bool
     /// ⌘ held: the shortcut that selects this tab ("⌘1").
     var badge: String? = nil
+    /// Off while a tab is dragged: rows slide under the pointer then.
+    var hoverable = true
+    /// The copy that follows the pointer while the tab is dragged.
+    var lifted = false
+    /// The ✕ shown on hover: closes the tab, like a middle click.
+    var close: (() -> Void)? = nil
+
+    @State private var hovering = false
+
+    private var lit: Bool { hovering && hoverable && !selected }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -336,23 +416,33 @@ struct PaneRow: View {
                 .foregroundStyle(Color.texFaint)
                 .help("\(count) panes in this split")
             }
-            status
+            if hovering, hoverable, badge == nil, let close {
+                CloseButton(action: close)
+            } else {
+                status
+            }
         }
         .padding(.leading, 7)
         .padding(.trailing, 12)
         .frame(height: 28)
         // Rex's selection: a pill with a hairline rim, not a filled box.
         .background {
-            if selected {
+            if lifted {
+                Capsule().fill(Color.texRowSelected)
+                    .overlay(Capsule().strokeBorder(Color.texBorder, lineWidth: 1))
+            } else if selected {
                 Capsule().fill(Color.texRowSelected.opacity(0.7))
                     .overlay(Capsule().strokeBorder(Color.texBorder, lineWidth: 1))
+            } else if lit {
+                // Hover: the same fill without the rim, so the selected row still stands out.
+                Capsule().fill(Color.texRowSelected.opacity(0.45))
             }
         }
         // ⌘ held: the slot badge slides in from the right over the row's status, on a scrim
         // that fades out to the left so the title stays readable.
         .overlay(alignment: .trailing) {
             if let badge {
-                let bg = selected ? Color.texRowSelected : Color.texWindow
+                let bg = selected || lit ? Color.texRowSelected : Color.texWindow
                 HStack(spacing: 0) {
                     LinearGradient(colors: [bg.opacity(0), bg], startPoint: .leading, endPoint: .trailing)
                         .frame(width: 28)
@@ -367,8 +457,10 @@ struct PaneRow: View {
         }
         .clipShape(Capsule())
         .animation(.easeOut(duration: 0.18), value: badge)
+        .animation(.easeOut(duration: 0.12), value: lit)
         .padding(.horizontal, 8)
         .padding(.vertical, 1)
+        .onHover { hovering = $0 }
     }
 
     private var displayTitle: String {
@@ -430,5 +522,25 @@ struct PaneRow: View {
     private var recentlyActive: Bool {
         NotificationSettings.shared.prefs.showActivityInSidebar && !selected && pane.runsNonShell
             && model.recentlyActive(pane)
+    }
+}
+
+/// The ✕ on a hovered tab row. Brightens under the pointer.
+private struct CloseButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(hovering ? Color.texBright : Color.texMuted)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(hovering ? Color.texBorder : .clear))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Close Tab")
     }
 }

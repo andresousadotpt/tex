@@ -61,6 +61,9 @@ the root `AGENTS.md` and doesn't repeat it.
 - `Updater.swift` starts `SPUStandardUpdaterController` only in a release build running from a
   `.app` with `SUFeedURL`, and never when `TEX_UI_DEMO` or `TEX_NO_UPDATES` is set
   (`safe-run.sh` sets `TEX_NO_UPDATES=1`). Never test updates against the real feed.
+- Settings › General › Updates toggles Sparkle's automatic checks (`automaticallyChecksForUpdates`,
+  persisted by Sparkle as UserDefaults `SUEnableAutomaticChecks`) and has "Check Now". Both are
+  disabled when Sparkle isn't running (dev builds). Tests: `UpdaterTests`.
 - Signing: `CODESIGN_IDENTITY` (default `-`, ad-hoc) is passed to `scripts/codesign.sh`. Releases
   use the self-signed "Tex Release Signing" identity without hardened runtime. Sparkle accepts an
   update only if its signature matches the installed app's, so never change that identity.

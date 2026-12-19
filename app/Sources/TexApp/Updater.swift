@@ -31,6 +31,27 @@ final class Updater: NSObject, NSMenuItemValidation {
 
     var canCheckForUpdates: Bool { controller?.updater.canCheckForUpdates ?? false }
 
+    /// True when Sparkle is running (release `.app` with a feed, not a dev run).
+    var isAvailable: Bool { controller != nil }
+
+    /// Sparkle's user default that overrides Info.plist `SUEnableAutomaticChecks`.
+    static let automaticChecksKey = "SUEnableAutomaticChecks"
+
+    /// Whether Sparkle checks the feed on its schedule. Sparkle persists this itself
+    /// (UserDefaults `SUEnableAutomaticChecks`); without a running updater we write the same key.
+    var automaticallyChecks: Bool {
+        get {
+            if let u = controller?.updater { return u.automaticallyChecksForUpdates }
+            return UserDefaults.standard.object(forKey: Self.automaticChecksKey) as? Bool ?? true
+        }
+        set {
+            if let u = controller?.updater { u.automaticallyChecksForUpdates = newValue }
+            else { UserDefaults.standard.set(newValue, forKey: Self.automaticChecksKey) }
+        }
+    }
+
+    var lastCheckDate: Date? { controller?.updater.lastUpdateCheckDate }
+
     @objc func checkForUpdates(_ sender: Any?) { controller?.checkForUpdates(sender) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

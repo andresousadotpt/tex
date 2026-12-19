@@ -675,10 +675,51 @@ private struct GeneralPage: View {
                 }
             }
             .onChange(of: showMenuBar) { (NSApp.delegate as? AppDelegate)?.updateStatusItem() }
+            SectionTitle("Updates").padding(.top, 6)
+            UpdatesGroup()
             SectionTitle("Privacy").padding(.top, 6)
             SettingsGroup { FullDiskAccessRow() }
             Footnote("Commands in your shells ask macOS for access as Tex. Tex never reads your files itself.")
         }
+    }
+}
+
+/// Automatic update checks (Sparkle) and a manual "Check Now".
+private struct UpdatesGroup: View {
+    @State private var autoCheck = Updater.shared.automaticallyChecks
+    @State private var lastCheck = Updater.shared.lastCheckDate
+    private let available = Updater.shared.isAvailable
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsGroup {
+                SettingsRow(title: "Check for updates automatically",
+                            subtitle: "Looks for a new version of Tex once a day. Updating replaces Tex.app only; your shells keep running.") {
+                    Toggle("", isOn: $autoCheck).toggleStyle(TexToggleStyle())
+                        .disabled(!available).opacity(available ? 1 : 0.5)
+                }
+                SettingsRow(title: "Version \(appVersion)", subtitle: lastCheckText) {
+                    PillButton(title: "Check Now") {
+                        Updater.shared.checkForUpdates(nil)
+                        lastCheck = Updater.shared.lastCheckDate
+                    }
+                    .disabled(!available).opacity(available ? 1 : 0.5)
+                }
+            }
+            .onChange(of: autoCheck) { Updater.shared.automaticallyChecks = autoCheck }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                lastCheck = Updater.shared.lastCheckDate
+            }
+            if !available {
+                Footnote("Updates are off in this build (development or unbundled run).")
+            }
+        }
+    }
+
+    private var lastCheckText: String {
+        guard available else { return "Updates unavailable" }
+        guard let d = lastCheck else { return "Never checked" }
+        return "Last checked " + d.formatted(.relative(presentation: .named))
     }
 }
 

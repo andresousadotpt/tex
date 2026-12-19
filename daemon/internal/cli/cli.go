@@ -41,7 +41,7 @@ func newRoot() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newLs(), newNew(), newAttach(), newKill(), newDaemon(), newVersion())
+	root.AddCommand(newLs(), newNew(), newAttach(), newKill(), newDaemon(), newVersion(), newIntegrations(), newInternal())
 	return root
 }
 
@@ -320,9 +320,10 @@ func newDaemon() *cobra.Command {
 			return w.Flush()
 		},
 	}
+	var discard bool
 	stop := &cobra.Command{
 		Use:   "stop",
-		Short: "Stop the daemon (SIGHUPs every pane)",
+		Short: "Stop the daemon (SIGHUPs every pane; sessions come back at the next start unless --discard)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			socket := proto.SocketPath()
@@ -335,7 +336,7 @@ func newDaemon() *cobra.Command {
 				return err
 			}
 			defer c.Close()
-			if err := c.Call(&proto.Request{Type: "shutdown"}, nil); err != nil {
+			if err := c.Call(&proto.Request{Type: "shutdown", Discard: discard}, nil); err != nil {
 				return err
 			}
 			// Wait for the socket to go away.
@@ -350,6 +351,7 @@ func newDaemon() *cobra.Command {
 			return nil
 		},
 	}
+	stop.Flags().BoolVar(&discard, "discard", false, "delete the saved sessions instead of restoring them at the next start")
 	cmd.AddCommand(status, stop)
 	return cmd
 }

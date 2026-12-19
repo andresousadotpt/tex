@@ -34,7 +34,7 @@ final class ShortcutTests: XCTestCase {
             "toggle-sidebar": KeyCombo("/", .command), "split-auto": KeyCombo("\r", .command),
             "split-up": KeyCombo(up, [.command, .shift]), "focus-left": KeyCombo(left, [.command, .option]),
             "previous-prompt": KeyCombo(up, .command), "next-session": KeyCombo("]", [.command, .shift]),
-            "session-1": KeyCombo("1", .command), "session-9": KeyCombo("9", .command),
+            "tab-1": KeyCombo("1", .command), "tab-9": KeyCombo("9", .command),
             "next-pane-all": KeyCombo("\t", .control), "previous-pane-all": KeyCombo("\t", [.control, .shift]),
             "reopen-closed": KeyCombo("t", [.command, .shift]), "float-pane": KeyCombo("\r", [.command, .option]),
             "minimize-floating": KeyCombo("m", [.command, .option]),

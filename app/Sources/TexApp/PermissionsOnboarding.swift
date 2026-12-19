@@ -26,7 +26,7 @@ final class FDAOnboardingWindowController: NSWindowController, NSWindowDelegate 
         w.titlebarAppearsTransparent = true
         w.isMovableByWindowBackground = true
         w.backgroundColor = Theme.cardBG
-        w.appearance = NSAppearance(named: .darkAqua)
+        w.appearance = Appearance.shared.nsAppearance
         w.isReleasedWhenClosed = false
         self.init(window: w)
         w.delegate = self
@@ -231,7 +231,7 @@ final class FDAHelperPanel: NSPanel {
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
-        appearance = NSAppearance(named: .darkAqua)
+        appearance = Appearance.shared.nsAppearance
         build()
     }
 

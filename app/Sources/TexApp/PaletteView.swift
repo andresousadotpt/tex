@@ -6,7 +6,7 @@ enum PaletteAction: CaseIterable {
 
     var label: String {
         switch self {
-        case .newPane: return "New pane"
+        case .newPane: return "New tab"
         case .splitRight: return "Split right"
         case .splitDown: return "Split down"
         case .closePane: return "Close pane"

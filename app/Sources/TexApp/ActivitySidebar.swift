@@ -109,30 +109,43 @@ private struct ActivityRow: View {
 /// A session's ⌘<n> pill, shown while ⌘ is held.
 struct SlotBadge: View {
     let text: String
+    /// On a selected row, whose fill is the badge's usual fill.
+    var onSelected = false
     var body: some View {
         Text(text)
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(Color.texRow)
             .padding(.horizontal, 6).frame(height: 17)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color.texRowSelected))
+            .background(RoundedRectangle(cornerRadius: 5).fill(onSelected ? Color.texWindow : Color.texRowSelected))
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.white.opacity(0.06), lineWidth: 1))
     }
 }
 
-/// ⌘ held with the sidebar hidden: a compact list of the sessions ⌘1…⌘9 select.
+/// ⌘ held with the sidebar hidden: a compact list of the current session's tabs ⌘1…⌘9 select.
 struct CommandHoldOverlay: View {
     let model: AppModel
     let ui: WindowState
 
     var body: some View {
-        let ss = model.sessions
-        let rows = ss.indices.compactMap { i in CommandHoldTracker.badge(index: i, count: ss.count).map { (ss[i], $0) } }
+        let s = ui.sessionID.flatMap { model.session($0) }
+        let tabs = s.map { PaneGroups.rows($0.panes, groups: ui.paneGroups[$0.id] ?? []) } ?? []
+        let rows = tabs.indices.compactMap { i in
+            CommandHoldTracker.badge(index: i, count: tabs.count).map { (tabs[i], $0) } }
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(rows, id: \.0.id) { s, badge in
+            if let s {
+                Text(s.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.texMuted)
+                    .lineLimit(1)
+                    .frame(height: 20)
+            }
+            ForEach(rows, id: \.0.id) { t, badge in
+                let selected = t.panes.contains { $0.id == ui.focusedPaneID }
+                let title = PaneGroups.representative(t, focused: ui.focusedPaneID)?.agentLabel ?? ""
                 HStack(spacing: 10) {
-                    Text(s.name)
-                        .font(.system(size: 12.5, weight: s.id == ui.sessionID ? .semibold : .regular))
-                        .foregroundStyle(s.id == ui.sessionID ? Color.texBright : Color.texRow)
+                    Text(title)
+                        .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.texBright : Color.texRow)
                         .lineLimit(1)
                     Spacer(minLength: 12)
                     SlotBadge(text: badge)

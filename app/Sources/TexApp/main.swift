@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         signal(SIGPIPE, SIG_IGN)
         GeneralPrefs.migrate()
-        NSApp.appearance = NSAppearance(named: .darkAqua)
+        Appearance.shared.applyAppKitAppearance()
         if Bundle.main.bundleURL.pathExtension != "app" { NSApp.applicationIconImage = Logo.appIcon }
         NSApp.mainMenu = buildMenu()
         NotificationCenter.default.addObserver(forName: ShortcutStore.changed, object: nil, queue: .main) { [weak self] _ in
@@ -53,9 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case "settings": SettingsWindowController.shared.present(page: SettingsPage(rawValue: arg)); return
                 case "fda": FDAOnboardingWindowController.present(reason: arg == "revoked" ? .revoked : .firstRun); return
                 case "fdapanel": FDAGuide.shared.showPanel(); return
-                case "appearance": // "appearance:rex,glass"; never saved in demo runs
+                case "appearance": // "appearance:rex,glass,light"; never saved in demo runs
                     for part in arg.split(separator: ",").map(String.init) {
                         if let st = InterfaceStyle(rawValue: part) { Appearance.shared.style = st }
+                        else if let sc = ColourScheme(rawValue: part) { Appearance.shared.scheme = sc }
                         else if TexTheme.all.contains(where: { $0.id == part }) { Appearance.shared.theme = TexTheme.named(part) }
                     }
                     return
@@ -214,10 +215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let sc = ShortcutStore.shared
         func bound(_ id: String, _ title: String? = nil) -> NSMenuItem { sc.menuItem(id, title: title) }
         func hidden(_ i: NSMenuItem) -> NSMenuItem { i.isHidden = true; i.allowsKeyEquivalentWhenHidden = true; return i }
-        func sessionsSubmenu() -> NSMenuItem {
-            let m = NSMenu(title: "Go to Session")
-            (1...9).forEach { m.addItem(bound("session-\($0)")) }
-            let top = NSMenuItem(title: "Go to Session", action: nil, keyEquivalent: "")
+        func tabsSubmenu() -> NSMenuItem {
+            let m = NSMenu(title: "Go to Tab")
+            (1...9).forEach { m.addItem(bound("tab-\($0)")) }
+            let top = NSMenuItem(title: "Go to Tab", action: nil, keyEquivalent: "")
             top.submenu = m
             return top
         }
@@ -271,7 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bound("switch-session"),
             bound("previous-session"),
             bound("next-session"),
-            sessionsSubmenu(),
+            tabsSubmenu(),
             .separator(),
             bound("rename-session"),
             bound("refresh-sessions"),

@@ -49,7 +49,15 @@ final class PaneGroupsTests: XCTestCase {
             return s
         }
         let ss = [session("s1", ["a", "b", "c"]), session("s2", ["d"]), session("s3", [])]
-        XCTAssertEqual(PaneGroups.cycleOrder(ss, groups: ["s1": [["c", "a"]]]), ["c", "a", "b", "d"])
+        let order = PaneGroups.cycleOrder(ss, groups: ["s1": [["c", "a"]]])
+        XCTAssertEqual(order, [["c", "a"], ["b"], ["d"]])
+        // ⌃⇥ steps by tab: from either pane of the split it goes to the next row.
+        XCTAssertEqual(PaneGroups.step(order, from: "c", by: 1), "b")
+        XCTAssertEqual(PaneGroups.step(order, from: "a", by: 1), "b")
+        XCTAssertEqual(PaneGroups.step(order, from: "b", by: -1), "c")
+        XCTAssertEqual(PaneGroups.step(order, from: "d", by: 1), "c")
+        XCTAssertEqual(PaneGroups.step(order, from: "c", by: -1), "d")
+        XCTAssertNil(PaneGroups.step([["c", "a"]], from: "c", by: 1))
     }
 
     func testImagePasteSendsControlV() {

@@ -46,6 +46,12 @@ type Request struct {
 	Index int `json:"index,omitempty"`
 	// set_theme: the terminal colours to use from now on.
 	Theme *ThemeColors `json:"theme,omitempty"`
+	// agent_report: the agent ("claude") and its own session id. The pane is
+	// PaneID and the agent's project directory is Cwd.
+	Agent          string `json:"agent,omitempty"`
+	AgentSessionID string `json:"agent_session_id,omitempty"`
+	// shutdown: delete the saved sessions instead of keeping them for the next start.
+	Discard bool `json:"discard,omitempty"`
 }
 
 // ThemeColors is the terminal theme a client sends with set_theme.
@@ -72,6 +78,15 @@ type Pane struct {
 	Rows         int       `json:"rows"`
 	CreatedAt    time.Time `json:"created_at"`
 	LastActivity time.Time `json:"last_activity"`
+	// Resume is set when a restart of the daemon would start an agent again
+	// in this pane. It never holds the command, which can hold secrets.
+	Resume *PaneResume `json:"resume,omitempty"`
+}
+
+// PaneResume names the agent a restart resumes in a pane.
+type PaneResume struct {
+	Agent      string    `json:"agent"`
+	ReportedAt time.Time `json:"reported_at"`
 }
 
 // Session mirrors the Session object in PROTOCOL.md.

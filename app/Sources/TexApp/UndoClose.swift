@@ -28,31 +28,34 @@ struct ClosedPaneRecord: Equatable {
         return rec
     }
 
-    /// The layout with the pane put back: around its old sibling subtree if that is still
-    /// there unchanged, else next to the old neighbouring leaf, else next to `focused`,
-    /// else as the only pane. Returns `root` unchanged if it already shows the pane.
-    func restore(into root: LayoutNode?, focused: String?) -> LayoutNode {
-        guard let root else { return LayoutNode(pane: paneID) }
-        if root.contains(paneID) { return root }
-        if !siblingLeaves.isEmpty, let node = root.node(withLeaves: siblingLeaves) {
+    /// Records `id`'s place in whichever of `layouts` (the shown tab and the parked
+    /// ones) holds it.
+    static func capture(_ id: String, session: String, in layouts: [LayoutNode]) -> ClosedPaneRecord {
+        capture(id, session: session, in: layouts.first { $0.contains(id) })
+    }
+
+    /// Whether `root` still has the pane's old place: its sibling subtree, or the leaf
+    /// that touched it. A pane that was alone in its tab has no place in any other tab.
+    func fits(in root: LayoutNode) -> Bool {
+        guard !siblingLeaves.isEmpty, !root.contains(paneID) else { return false }
+        return root.node(withLeaves: siblingLeaves) != nil || siblingLeaves.contains { root.contains($0) }
+    }
+
+    /// Puts the pane back into `root` (as Rex does): around its old sibling subtree if
+    /// that is unchanged, else next to the old neighbouring leaf. Returns false, leaving
+    /// `root` alone, when the place is gone; the caller then reopens it as its own tab.
+    @discardableResult
+    func place(in root: LayoutNode) -> Bool {
+        guard fits(in: root) else { return false }
+        if let node = root.node(withLeaves: siblingLeaves) {
             node.wrap(with: paneID, vertical: vertical, before: before, ratio: ratio)
-            return root
+            return true
         }
         // The neighbour is the sibling leaf that touched the pane.
         let candidates = before ? siblingLeaves : siblingLeaves.reversed()
-        if let n = candidates.first(where: { root.contains($0) }) {
-            root.split(n, with: paneID, vertical: vertical, before: before)
-            return root
-        }
-        if let f = focused, root.contains(f) {
-            root.split(f, with: paneID, vertical: false)
-            return root
-        }
-        if let first = root.leaves.first {
-            root.split(first, with: paneID, vertical: false)
-            return root
-        }
-        return LayoutNode(pane: paneID)
+        guard let n = candidates.first(where: { root.contains($0) }) else { return false }
+        root.split(n, with: paneID, vertical: vertical, before: before)
+        return true
     }
 }
 
@@ -115,8 +118,10 @@ extension MainWindowController {
     /// Called just before a pane is closed from this window (⌘W, palette, sidebar).
     func willClosePane(_ id: String) {
         let sid = model.pane(id)?.sessionID ?? ui.sessionID ?? ""
-        let root = sid == ui.sessionID ? layoutRoot : nil
-        ClosedLayouts.shared.record(.capture(id, session: sid, in: root))
+        let layouts = sid == ui.sessionID
+            ? (layoutRoot.map { [$0] } ?? []) + parked
+            : (LayoutNode.load(session: sid).map { [$0] } ?? []) + LayoutNode.loadParked(session: sid)
+        ClosedLayouts.shared.record(.capture(id, session: sid, in: layouts))
     }
 
     /// Called just before a session is stopped from this window. Its layout is saved per
@@ -141,7 +146,17 @@ extension MainWindowController {
         let sid = p.sessionID.isEmpty ? rec.sessionID : p.sessionID
         guard model.session(sid) != nil else { return }
         if ui.sessionID != sid { setSession(sid) }
-        layoutRoot = rec.restore(into: layoutRoot, focused: ui.focusedPaneID)
+        let shown = (layoutRoot.map { [$0] } ?? []) + parked
+        if shown.contains(where: { $0.contains(p.id) }) {
+            activateLayout(for: p.id)
+        } else if let host = shown.first(where: { rec.fits(in: $0) }) {
+            // Its old split: bring that tab on screen and put the pane back in it.
+            if host !== layoutRoot, let leaf = host.leaves.first { activateLayout(for: leaf) }
+            if let root = layoutRoot { rec.place(in: root) }
+        } else {
+            // It was a tab of its own, or its place is gone: reopen it as its own tab.
+            activateLayout(for: p.id)
+        }
         split.zoomedPane = nil
         ui.focusedPaneID = p.id
         reconcile()

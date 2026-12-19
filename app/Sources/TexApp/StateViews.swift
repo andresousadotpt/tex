@@ -118,9 +118,9 @@ struct EmptySessionView: View {
         ZStack {
             CardBackground()
             VStack(spacing: 14) {
-                Text("No panes in \(name)").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.texRow)
+                Text("No tabs in \(name)").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.texRow)
                 Button(action: newPane) {
-                    Text("New pane  ⌘T").font(.system(size: 13, weight: .semibold))
+                    Text("New tab  ⌘T").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color(nsColor: NSColor(hex: "#1A0E05")!))
                         .padding(.horizontal, 14).frame(height: 30)
                         .background(RoundedRectangle(cornerRadius: 7).fill(Color.texAccent))

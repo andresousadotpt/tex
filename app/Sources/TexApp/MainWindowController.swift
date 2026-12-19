@@ -54,7 +54,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         w.titleVisibility = .hidden
         w.title = "tex"
         w.backgroundColor = Theme.windowBG
-        w.appearance = NSAppearance(named: .darkAqua)
+        w.appearance = Appearance.shared.nsAppearance
         w.minSize = NSSize(width: 560, height: 320)
         w.isMovableByWindowBackground = false
         w.isReleasedWhenClosed = false
@@ -412,6 +412,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         }
     }
 
+    /// Middle click on a sidebar row: closes the tab, every pane in it. Asks first, like ⌘W,
+    /// when a process is still running in one of them.
+    func closeTab(_ panes: [Pane]) {
+        guard !panes.isEmpty else { return }
+        let close = { [weak self] in
+            guard let self else { return }
+            for p in panes {
+                if self.layoutRoot?.contains(p.id) == true || self.floating.contains(p.id) { self.reallyClose(p.id) }
+                else { self.willClosePane(p.id); self.model.closePane(p.id) }
+            }
+        }
+        guard let busy = panes.first(where: \.runsNonShell), let window else { close(); return }
+        let a = NSAlert()
+        a.messageText = "Close “\(busy.name ?? busy.titleParts.name)”?"
+        let reopen = ShortcutStore.shared.combo("reopen-closed").map { " (\($0.display))" } ?? ""
+        a.informativeText = "A process is still running in this tab. It keeps running for 10 minutes so you can reopen the tab\(reopen); after that it is stopped."
+        a.addButton(withTitle: "Close Tab")
+        a.addButton(withTitle: "Cancel")
+        a.buttons[0].hasDestructiveAction = true
+        a.beginSheetModal(for: window) { r in
+            if r == .alertFirstButtonReturn { close() }
+        }
+    }
+
     /// Closes a pane. Focus moves to the most recently created pane that is left, so
     /// repeated ⌘W closes panes from newest to oldest.
     func reallyClose(_ id: String) {
@@ -482,21 +506,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
     @objc func nextPaneAnySession(_ sender: Any?) { stepPaneAnySession(1) }
     @objc func previousPaneAnySession(_ sender: Any?) { stepPaneAnySession(-1) }
 
-    /// ⌃⇥ / ⌃⇧⇥: every pane of every session, in sidebar order (sessions, then their rows,
-    /// then the panes of a split row in layout order), wrapping around at either end.
+    /// ⌃⇥ / ⌃⇧⇥: every tab (sidebar row) of every session, in sidebar order, wrapping
+    /// around at either end. A split tab is one stop, not one per pane.
     private func stepPaneAnySession(_ d: Int) {
-        let all = PaneGroups.cycleOrder(model.sessions, groups: ui.paneGroups)
-        guard all.count > 1 else { return }
-        let i = all.firstIndex(of: ui.focusedPaneID ?? "") ?? (d > 0 ? -1 : 0)
-        show(pane: all[(i + d + all.count) % all.count])
+        let order = PaneGroups.cycleOrder(model.sessions, groups: ui.paneGroups)
+        if let id = PaneGroups.step(order, from: ui.focusedPaneID, by: d) { show(pane: id) }
     }
 
     /// ⌘1…⌘8 pick a session by its sidebar position; ⌘9 picks the last one.
-    @objc func selectSessionSlot(_ sender: Any?) {
-        guard let id = (sender as? NSMenuItem)?.identifier?.rawValue, id.hasPrefix("session-"),
-              let n = Int(id.dropFirst("session-".count)), !model.sessions.isEmpty else { return }
-        let s = n == 9 ? model.sessions.last : (n <= model.sessions.count ? model.sessions[n - 1] : nil)
-        if let s { show(session: s.id) }
+    /// The current session's tabs (sidebar rows), in sidebar order.
+    var currentTabs: [PaneGroups.Row] {
+        guard let sid = ui.sessionID, let s = model.session(sid) else { return [] }
+        return PaneGroups.rows(s.panes, groups: ui.paneGroups[sid] ?? [])
+    }
+
+    /// ⌘1…⌘9: the Nth tab of the current session (⌘9 the last), like Rex's `client.tab.goto`.
+    @objc func selectTabSlot(_ sender: Any?) {
+        guard let id = (sender as? NSMenuItem)?.identifier?.rawValue, id.hasPrefix("tab-"),
+              let n = Int(id.dropFirst("tab-".count)) else { return }
+        let tabs = currentTabs
+        guard let i = CommandHoldTracker.index(slot: n, count: tabs.count),
+              let p = PaneGroups.representative(tabs[i], focused: ui.focusedPaneID) else { return }
+        show(pane: p.id)
     }
 
     // MARK: find
@@ -614,9 +645,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
             return ui.focusedPaneID != nil
         case #selector(newSession(_:)), #selector(openFolder(_:)), #selector(newPane(_:)):
             return model.isConnected
-        case #selector(selectSessionSlot(_:)):
-            guard let id = item.identifier?.rawValue, let n = Int(id.dropFirst("session-".count)) else { return false }
-            return n == 9 ? !model.sessions.isEmpty : n <= model.sessions.count
+        case #selector(selectTabSlot(_:)):
+            guard let id = item.identifier?.rawValue, let n = Int(id.dropFirst("tab-".count)) else { return false }
+            return CommandHoldTracker.index(slot: n, count: currentTabs.count) != nil
         case #selector(renameCurrentSession(_:)):
             return model.isConnected && ui.sessionID != nil
         default:
@@ -782,6 +813,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
                 guard let self else { return }
                 if self.layoutRoot?.contains(id) == true { self.reallyClose(id) } else { self.willClosePane(id); self.model.closePane(id) }
             },
+            closeTab: { [weak self] panes in self?.closeTab(panes) },
             newPaneIn: { [weak self] sid in
                 guard let self else { return }
                 if let s = self.model.session(sid) { self.show(session: s.id) }

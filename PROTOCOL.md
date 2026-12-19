@@ -68,6 +68,9 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
 - `name` (optional): a name the user gave the pane with `rename_pane`. Absent when
   unset. Clients show it instead of `title`; `title` keeps tracking the program.
 - `cwd`: from OSC 7 if reported, else the process's cwd (`proc_pidinfo`).
+- `resume` (optional): `{"agent":"claude","reported_at":"…"}` when a restart of the daemon
+  would start that agent again in this pane (see "Saving and restoring"). Absent otherwise.
+  It never carries the command, which can hold secrets.
 - Ids are short random strings with a `s_` / `p_` prefix. Sessions are ordered by
   `created_at`, panes by `created_at` inside each session.
 
@@ -97,7 +100,8 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
 | `find_all` | `query` | `{"type":"find_results","query","results":[FindPaneMatch…]}` |
 | `set_theme` | `theme`: `{"fg","bg","cursor","palette":[16 × "#RRGGBB"]}` | `{"type":"ok"}`; every pane (and every pane created later) uses these terminal colours, and attached clients get a full `screen` event |
 | `subscribe` | – | `{"type":"ok"}`; afterwards the client receives `sessions` events on any change |
-| `shutdown` | – | `{"type":"ok"}`, then SIGHUP to every pane and the daemon exits |
+| `agent_report` | `pane_id`, `agent` (`"claude"`), `agent_session_id`, `cwd` (absolute) | `{"type":"ok"}`; sent by an agent's hook, see "Saving and restoring" |
+| `shutdown` | `discard?` | `{"type":"ok"}`, then the daemon saves its sessions (or, with `discard: true`, deletes the saved ones), SIGHUPs every pane and exits |
 
 `new_session` defaults: `name` = a random `adjective-noun` pair such as `polished-savanna` (dedupe with `-2`, `-3`…),
 `cwd` = `$HOME`, `command` = `[$SHELL, "-l"]`, size 80×24.
@@ -224,6 +228,52 @@ FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
 - `shutdown` kills closed items too. `kill_pane` / `kill_session` still kill at once and
   don't touch the stack.
 
+### Saving and restoring
+
+- The daemon saves every listed session and pane to `state.json` next to the socket
+  (mode `0600`, in the `0700` socket directory) within about 0.5 s of any change: ids,
+  names, `created_at`, each pane's `cwd`, `command`, size, and its resume record. Closed
+  (hidden) items, screen contents and scrollback are not saved.
+- At start, before it accepts connections, the daemon restores that file: every session
+  and pane comes back with its old ids, names and order, as a new process running the
+  pane's `command` in its last `cwd` (or `$HOME` if that is gone). Clients keyed by id,
+  such as the app's split layouts, find their panes again. A pane that can't start is
+  skipped. A file the daemon can't read is renamed `state.json.unreadable`, and the
+  daemon starts empty.
+- `shutdown` saves one last time and then stops saving, so panes dying during shutdown
+  don't change what is restored. SIGTERM (as at logout) does the same. `shutdown` with
+  `discard: true` (`tex daemon stop --discard`) deletes the file instead. `kill_pane` and
+  `kill_session` remove panes from the next save.
+
+**Agent resume.** A coding agent's hook tells the daemon which conversation runs in a
+pane, so a restart starts the agent again in the same conversation.
+- `tex integrations install claude` adds a `SessionStart` hook to Claude Code's
+  `settings.json`. In a tex pane it runs `$TEX_CLI __internal agent-report claude`, which
+  reads the hook's JSON (`session_id`, `cwd`) and sends `agent_report`. Outside tex it does
+  nothing. It never prints, because Claude Code shows a SessionStart hook's output to
+  the model.
+- The daemon doesn't take the report's word for the command. It takes the reporting
+  process from the socket (`LOCAL_PEERPID`), walks up to the agent's process (`claude`,
+  or a script named `claude` run by node/bun/deno), checks that the pane's process is
+  one of its ancestors, and reads the agent's real argv and environment
+  (`kern.procargs2`). It builds `claude --resume <session id>` and adds back only the
+  flags on a fixed list (`--model`, `--permission-mode`, `--dangerously-skip-permissions`,
+  `--add-dir`, `--settings`, `--mcp-config`, …) plus `CLAUDE_CONFIG_DIR`. A prompt and
+  any other flags are dropped. The session id must be a UUID. A bare program name
+  is replaced by its absolute path only if the agent's own `PATH` (absolute entries)
+  finds the running executable first. A print-mode run (`-p`) is accepted and ignored.
+- One record per pane: a newer report replaces it, except one from an agent started by
+  the recorded agent (a nested run). A record is dropped 3 s after its agent's process
+  exits, so quitting the agent stops it from coming back, while an agent killed at logout
+  a moment before the daemon is still saved.
+- A restored pane whose `command` is zsh, bash or fish and that has a record starts
+  `<shell> -l -i -c '"$@"; exec "$0" -l' <shell> [/usr/bin/env VAR=…] <command…>` (fish:
+  the same with fish quoting) in the record's `cwd`. The interactive shell sets up `PATH`
+  from the user's rc files, runs the agent, and becomes the normal login shell when the
+  agent exits. The pane still lists its original `command`. The restored record shows in
+  `resume` until the agent reports again; if it never does, it is dropped after 2 min.
+- The daemon never logs commands or environments from records.
+
 ## Contract tests
 
 `protocol/fixtures/{requests,replies,events}/*.json` holds one canonical message per type,
@@ -236,7 +286,9 @@ sides in the same change.
 ## Environment given to each pane
 
 `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=tex`,
-`TEX_SOCKET=<socket path>`, `TEX_PANE=<pane id>`, `TEX_SESSION=<session id>`, plus the
+`TEX_SOCKET=<socket path>`, `TEX_PANE=<pane id>`, `TEX_SESSION=<session id>`,
+`TEX_CLI=<absolute path of the daemon's own tex binary>` (for agent hooks; never look `tex`
+up on `PATH`, which can be TeX), plus the
 daemon's own environment (which it captured from the login shell at startup with
 `$SHELL -l -c env`, so PATH matches what the user has in Terminal).
 

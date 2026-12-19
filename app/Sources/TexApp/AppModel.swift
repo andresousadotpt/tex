@@ -155,7 +155,7 @@ final class AppModel {
     /// Gives the daemon the chosen theme's terminal colours. A daemon older than
     /// `set_theme` answers with an error, which is ignored (it keeps its default theme).
     func sendTheme() {
-        request(Req.setTheme(Appearance.shared.theme.protocolColors)) { _, _ in }
+        request(Req.setTheme(Appearance.shared.active.protocolColors)) { _, _ in }
     }
 
     private func setState(_ s: ConnState) {

@@ -14,7 +14,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         w.titlebarAppearsTransparent = true
         w.isMovableByWindowBackground = true
         w.backgroundColor = Theme.windowBG
-        w.appearance = NSAppearance(named: .darkAqua)
+        w.appearance = Appearance.shared.nsAppearance
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 760, height: 460)
         let root = NSView()
@@ -72,7 +72,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var keywords: [String] {
         switch self {
         case .texd: return ["daemon", "server", "socket", "log", "stop", "restart", "pid", "engine", "panes"]
-        case .appearance: return ["theme", "colors", "colours", "rex", "glass", "classic", "interface style", "translucent", "blur",
+        case .appearance: return ["theme", "colors", "colours", "rex", "glass", "classic", "blend", "tint", "interface style", "light", "dark", "auto", "colour scheme", "color scheme", "translucent", "blur",
                                   "contrast", "selection", "corners", "padding", "dim", "unfocused", "opacity",
                                   "focus follows mouse", "hover", "pointer", "autobalance", "balance", "splits", "even",
                                   "highlight", "active pane", "border", "accent"]
@@ -625,17 +625,26 @@ private struct AppearancePage: View {
             SectionTitle("Theme")
             HStack(spacing: 14) {
                 ForEach(TexTheme.all) { t in
-                    ThemeCard(theme: t, selected: appearance.theme == t) { appearance.theme = t }
+                    ThemeCard(theme: t.resolved(scheme: appearance.scheme, systemIsDark: Appearance.systemIsDark),
+                              selected: appearance.theme == t) { appearance.theme = t }
                 }
             }
             Footnote("Colours the window, the sidebar and every terminal, including panes in other windows and the tex CLI.")
+            SettingsGroup {
+                SettingsRow(title: "Colour scheme",
+                            subtitle: "Auto follows macOS. Rex has a light version; Tex stays dark.") {
+                    MenuPicker(options: ColourScheme.allCases, label: \.label,
+                               selection: Binding(get: { appearance.scheme }, set: { appearance.scheme = $0 }))
+                }
+            }
+            .padding(.top, 6)
             SectionTitle("Interface style").padding(.top, 10)
             HStack(spacing: 14) {
                 ForEach(InterfaceStyle.allCases) { st in
-                    StyleTile(style: st, theme: appearance.theme, selected: appearance.style == st) { appearance.style = st }
+                    StyleTile(style: st, theme: appearance.active, selected: appearance.style == st) { appearance.style = st }
                 }
             }
-            Footnote("Glass lets the desktop show through, blurred, behind translucent panes.")
+            Footnote("Glass lets the desktop show through, blurred, behind translucent panes. Blend tints the blurred desktop behind the window and sidebar with the theme, and keeps panes solid.")
             TerminalLookSections().padding(.top, 10)
         }
     }
@@ -781,7 +790,7 @@ private struct ThemeCard: View {
     }
 }
 
-/// Classic / Glass tile: a pane over a wallpaper, solid or see-through.
+/// Classic / Glass / Blend tile: a pane over a wallpaper, solid, see-through, or solid on a tinted blur.
 private struct StyleTile: View {
     let style: InterfaceStyle
     let theme: TexTheme
@@ -796,6 +805,11 @@ private struct StyleTile: View {
                                             Color(red: 0.16, green: 0.45, blue: 0.85)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                     Circle().fill(Color.black.opacity(0.55)).frame(width: 46, height: 46).offset(x: 14, y: 8)
+                    if style == .blend {
+                        // The theme's tint over the blurred desktop, behind a solid pane.
+                        Rectangle().fill(.ultraThinMaterial)
+                        Rectangle().fill(Color(NSColor(hex: theme.windowBG) ?? .black).opacity(0.7))
+                    }
                     let card = Color(NSColor(hex: theme.cardBG) ?? .black)
                     RoundedRectangle(cornerRadius: 7)
                         .fill(style == .glass ? card.opacity(0.5) : card)
@@ -847,7 +861,42 @@ private struct GeneralPage: View {
             SectionTitle("Privacy").padding(.top, 6)
             SettingsGroup { FullDiskAccessRow() }
             Footnote("Commands in your shells ask macOS for access as Tex. Tex never reads your files itself.")
+            SectionTitle("Agents").padding(.top, 6)
+            SettingsGroup { ClaudeResumeRow() }
+            Footnote("Adds a hook to Claude Code’s settings.json that tells texd which conversation runs in each tab. Tabs and splits always come back after texd restarts.")
         }
+    }
+}
+
+/// Settings › General › Agents: install Claude Code's SessionStart hook so texd can resume
+/// Claude sessions in their tabs after a restart (`ClaudeHook`, PROTOCOL.md "Saving and restoring").
+private struct ClaudeResumeRow: View {
+    @State private var installed = ClaudeHook.isInstalled()
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        SettingsRow(title: "Resume Claude Code after a restart",
+                    subtitle: error ?? "After a reboot or a texd restart, Claude Code comes back in its tab, in the same conversation.") {
+            Toggle("", isOn: isOn).toggleStyle(TexToggleStyle())
+                .disabled(busy).opacity(busy ? 0.5 : 1)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !busy { installed = ClaudeHook.isInstalled() }
+        }
+    }
+
+    private var isOn: Binding<Bool> {
+        Binding(get: { installed },
+                set: { on in
+                    busy = true
+                    error = nil
+                    ClaudeHook.set(installed: on) { failure in
+                        busy = false
+                        error = failure.map { "Couldn’t change Claude Code’s settings: \($0)" }
+                        installed = ClaudeHook.isInstalled()
+                    }
+                })
     }
 }
 
@@ -879,12 +928,13 @@ private struct LoginItemRow: View {
     }
 }
 
-/// Version card (Rex-style) with "Check Now", plus automatic update checks (Sparkle).
+/// Version card (Rex-style) with "Check Now" ("Update Now" once an update is found), plus automatic update checks (Sparkle).
 private struct UpdatesGroup: View {
     @State private var autoCheck = Updater.shared.automaticallyChecks
     @State private var lastCheck = Updater.shared.lastCheckDate
     @State private var checking = false
     @State private var result: Updater.CheckResult?
+    @State private var pendingUpdate = Updater.shared.pendingUpdate
     private let available = Updater.shared.isAvailable
 
     var body: some View {
@@ -900,6 +950,9 @@ private struct UpdatesGroup: View {
             .onChange(of: autoCheck) { Updater.shared.automaticallyChecks = autoCheck }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 lastCheck = Updater.shared.lastCheckDate
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Updater.pendingChanged)) { _ in
+                pendingUpdate = Updater.shared.pendingUpdate
             }
             if !available {
                 Footnote("Updates are off in this build (development or unbundled run).")
@@ -918,8 +971,13 @@ private struct UpdatesGroup: View {
             if let status = statusText {
                 Text(status.text).font(.system(size: 12)).foregroundStyle(status.color)
             }
-            PillButton(title: "Check Now") { checkNow() }
-                .disabled(!available || checking).opacity(available && !checking ? 1 : 0.5)
+            if foundVersion != nil {
+                PillButton(title: "Update Now", accent: true) { Updater.shared.showPendingUpdate() }
+                    .help("Shows what's new. Installing relaunches Tex; your shells keep running.")
+            } else {
+                PillButton(title: "Check Now") { checkNow() }
+                    .disabled(!available || checking).opacity(available && !checking ? 1 : 0.5)
+            }
         }
         .padding(.horizontal, 16)
         .frame(height: 76)
@@ -938,13 +996,20 @@ private struct UpdatesGroup: View {
         }
     }
 
+    /// Version of an update found by "Check Now" or by a scheduled check (the window pill).
+    private var foundVersion: String? {
+        if checking { return nil }
+        if case .available(let v) = result { return v }
+        return pendingUpdate
+    }
+
     private var statusText: (text: String, color: Color)? {
         if checking { return ("Checking…", .texMuted) }
+        if let v = foundVersion { return ("Version \(v) available", .texAccent) }
         switch result {
         case .upToDate: return ("No updates", .texGreen)
-        case .available(let v): return ("Version \(v) available", .texAccent)
         case .failed: return ("Check failed", .texRed)
-        case nil: return nil
+        case .available, nil: return nil
         }
     }
 
@@ -1202,7 +1267,7 @@ private struct CursorPreview: View {
     }
 
     private func line(cursorOn: Bool) -> some View {
-        let theme = Appearance.shared.theme
+        let theme = Appearance.shared.active
         let fonts = TerminalFonts.shared
         let fg = Color(NSColor(hex: theme.termFg) ?? Theme.textRow)
         let cursor = Color(NSColor(hex: theme.termCursor) ?? Theme.accent)

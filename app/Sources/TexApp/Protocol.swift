@@ -37,9 +37,11 @@ struct Pane: Decodable, Identifiable, Equatable {
     var lastActivity: String?
     /// Not in PROTOCOL v1 (proposed): listening TCP ports of the pane's process tree.
     var ports: [Int]?
+    /// The agent ("claude") that a daemon restart starts again in this pane, if any.
+    var resumeAgent: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, name, cwd, command, pid, status, cols, rows, ports
+        case id, title, name, cwd, command, pid, status, cols, rows, ports, resume
         case sessionID = "session_id", exitCode = "exit_code", bellCount = "bell_count"
         case createdAt = "created_at", lastActivity = "last_activity"
     }
@@ -61,7 +63,10 @@ struct Pane: Decodable, Identifiable, Equatable {
         createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
         lastActivity = try? c.decodeIfPresent(String.self, forKey: .lastActivity)
         ports = try? c.decodeIfPresent([Int].self, forKey: .ports)
+        resumeAgent = (try? c.decodeIfPresent(PaneResume.self, forKey: .resume))?.agent
     }
+
+    private struct PaneResume: Decodable { var agent: String }
 
     var isRunning: Bool { status == "running" }
 
@@ -308,7 +313,13 @@ enum Req {
     static func list() -> Msg { ["type": "list"] }
     static func status() -> Msg { ["type": "status"] }
     static func subscribe() -> Msg { ["type": "subscribe"] }
-    static func shutdown() -> Msg { ["type": "shutdown"] }
+    static func shutdown(discard: Bool = false) -> Msg {
+        discard ? ["type": "shutdown", "discard": true] : ["type": "shutdown"]
+    }
+    /// Sent by an agent's hook (`tex __internal agent-report`), never by the app.
+    static func agentReport(_ pane: String, agent: String, sessionID: String, cwd: String) -> Msg {
+        ["type": "agent_report", "pane_id": pane, "agent": agent, "agent_session_id": sessionID, "cwd": cwd]
+    }
     static func attach(_ pane: String, cols: Int, rows: Int) -> Msg { ["type": "attach", "pane_id": pane, "cols": cols, "rows": rows] }
     static func resize(_ pane: String, cols: Int, rows: Int) -> Msg { ["type": "resize", "pane_id": pane, "cols": cols, "rows": rows] }
     static func detach(_ pane: String) -> Msg { ["type": "detach", "pane_id": pane] }

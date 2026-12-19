@@ -3,6 +3,14 @@
 SwiftPM package `TexApp`, the AppKit client that becomes `Tex.app`. This file adds to
 the root `AGENTS.md` and doesn't repeat it.
 
+## Terms
+- **Pane**: one shell, one daemon pane (`pane_id`), one card on screen. Splits divide a
+  tab into panes.
+- **Tab**: one sidebar row, either a lone pane or every pane of a split layout
+  (`PaneGroups.Row`). ⌘T opens a new tab; ⌃⇥/⌃⇧⇥ step through tabs, never
+  through the panes of a split. Use these words in UI text and comments. Code names and
+  shortcut ids (`new-pane`, `next-pane-all`) keep "pane" so saved overrides still work.
+
 ## Layout
 | Path | What |
 |---|---|
@@ -14,11 +22,12 @@ the root `AGENTS.md` and doesn't repeat it.
 | `Sources/TexApp/Shortcuts.swift` | Shortcut table (menu commands + terminal text editing), user overrides in UserDefaults `shortcuts.v1`. Defaults follow Rex 1.0.1's keymap. Menu items get their keys from it; add new commands there, not as hard-coded key equivalents. Tab combos (⌃⇥) go through a key monitor because menus can't match them. |
 | `Sources/TexApp/SettingsView.swift` | Settings window: texd, General, Appearance (theme, style, text contrast, selection corners, padding, unfocused-pane dimming, active-pane highlight, focus follows mouse, autobalance splits), Terminal (font with weight/spacing/line height/ligatures, Rex-style Cursor section, keyboard), Shortcuts (key recorder), Notifications. |
 | `Sources/TexApp/GeneralPrefs.swift` | Settings › General model: "Show app icon" (`general.appIcon`: Dock and menu bar / Dock only / Menu bar only; the old `showMenuBar == false` migrates to Dock only; Menu bar only hides the Dock icon only while no Tex window is open, and there is never neither), "Show a window when Tex opens" (`general.showWindowAtLaunch`), and "Open Tex at login" (`SMAppService.mainApp`, only from a real `.app`, never in tests). Tests: `GeneralPrefsTests`. |
+| `Sources/TexApp/AgentResume.swift` | Settings › General › Agents "Resume Claude Code after a restart": reads Claude's `settings.json` for tex's hook marker and runs the helper `tex integrations install\|uninstall claude` (resolved and checked by `SpawnGuard`, a one-shot command, never a daemon). The daemon does the resuming (PROTOCOL.md "Saving and restoring"). Tests: `ClaudeHookTests`. |
 | `Sources/TexApp/TerminalAppearance.swift` | Terminal appearance settings model (`TerminalAppearanceSettings`, store `TerminalAppearance`): cursor style/blink/thickness/rounded/smooth movement/force style/shader, typography, minimum contrast, padding, dimming, selection corners. UserDefaults keys follow Rex's names (`terminalCursorStyle`, `isTerminalCursorStyleForced`, `terminal.cursor.shader`, …); the old `cursorBlink == false` migrates to blink Off. Pure geometry, glide, shader-effect and contrast logic lives here; `TerminalView` only draws it, with a display link that runs only while an animation is active. libghostty reports "no DECSCUSR" as `block`, so only `bar`/`underline` count as a program request. Tests: `TerminalAppearanceTests`. |
 | `Sources/TexApp/Notifications.swift` | Settings › Notifications (Rex's "Program Activity"): prefs in UserDefaults `notifications.*`; `ActivityDetector` turns `sessions` snapshots into Done/Needs attention/Error/Bell events (bell count, exit, title back to the shell, agent title states); `ActivityPolicy` decides post/sound/badge (only while Tex is in the background); `ActivityNotifier` posts via UserNotifications, sets the Dock badge, and focuses the pane on click. UNUserNotificationCenter is used only from a real `.app` bundle, never in tests or with `TEX_UI_DEMO`; authorization is requested when the user turns the toggle on. Notifications carry the pane label and session name only. Tests: `NotificationTests`. |
 | `Sources/TexApp/TerminalPrefs.swift` | Terminal behaviour settings: option key (`terminalOptionKeyBehavior`: composesText/actsAsAlt/leftActsAsAlt/rightActsAsAlt, side from the device bits 0x20/0x40; old `optionKey` migrates), copy on selection, default folder and shell for new sessions/panes (sent as `cwd`/`command`, empty = daemon defaults). Tests: `TerminalPrefsTests`. |
 | `Sources/TexApp/PaneBehavior.swift` | Pane behaviour settings (`PaneBehaviorSettings`, store `PaneBehavior`, Rex keys `focusFollowsMouse`, `autobalanceSplits`, `highlightActivePane`, `activePaneHighlightOpacity`) and `LayoutNode.balance()`. Autobalance runs in `SplitContainerView.reload()` when a pane opens or closes; splits with a dragged divider (`LayoutNode.dragged`) keep their ratio. Tests: `PaneBehaviorTests`. |
-| `Sources/TexApp/Appearance.swift`, `Theme.swift` | Themes (Tex default, Rex) and interface style (Classic/Glass), UserDefaults `appearance.theme`/`appearance.style`. Read colours through `Theme`/`Color.tex*`, never hard-coded hex; AppKit views that cache colours adopt `ThemeRefreshing`. The terminal colours go to the daemon with `set_theme`. |
+| `Sources/TexApp/Appearance.swift`, `Theme.swift` | Themes (Rex default, Tex) and interface style (Classic/Glass/Blend), UserDefaults `appearance.theme`/`appearance.style`/`appearance.scheme`. Colour scheme Auto/Light/Dark, as in Rex: `Appearance.active` is the chosen theme or its light variant (Rex → Rex Light, unlisted; Tex has none), and sets the AppKit appearance (never hard-code `.darkAqua`). Themes may define their own terminal selection colours (Rex inverts, like Rex). Blend = Rex's "Blend Theme" tint: translucent window/sidebar, solid panes. Read colours through `Theme`/`Color.tex*`, never hard-coded hex; AppKit views that cache colours adopt `ThemeRefreshing`. The terminal colours go to the daemon with `set_theme`. |
 | `Tests/TexAppTests/` | XCTest: `SpawnGuardTests`, `FixtureTests` (decode `protocol/fixtures/`, request shapes), `ShortcutTests`, `FindTests`, `UndoCloseTests`, `LayoutTests`, `TerminalToolsTests`, `NavigationTests`, and more. Run `swift test --package-path app` for the current count. |
 | `Sources/TexApp/UndoClose.swift` | ⇧⌘T reopen closed pane/session (`close_pane`/`close_session`/`undo_close`; layout position restore). |
 | `Sources/TexApp/FloatingPanes.swift`, `FloatingLayout.swift`, `FloatingPaneView.swift` | ⌥⌘↵ floating panes, minimize capsules, ⌥⇧⌘arrows move pane. |
@@ -67,8 +76,9 @@ the root `AGENTS.md` and doesn't repeat it.
   `.app` with `SUFeedURL`, and never when `TEX_UI_DEMO` or `TEX_NO_UPDATES` is set
   (`safe-run.sh` sets `TEX_NO_UPDATES=1`). Never test updates against the real feed.
 - Settings › General › Updates toggles Sparkle's automatic checks (`automaticallyChecksForUpdates`,
-  persisted by Sparkle as UserDefaults `SUEnableAutomaticChecks`) and has "Check Now". Both are
-  disabled when Sparkle isn't running (dev builds). Tests: `UpdaterTests`.
+  persisted by Sparkle as UserDefaults `SUEnableAutomaticChecks`) and has "Check Now", which
+  becomes an accent "Update Now" (opens Sparkle's window) once a check or a scheduled check
+  (`pendingUpdate`) finds a version. Both are disabled when Sparkle isn't running (dev builds). Tests: `UpdaterTests`.
 - Scheduled checks use Sparkle's gentle reminders: while a main window is visible, a found update
   becomes `Updater.pendingUpdate` and an `UpdatePill` at the bottom of the pane area ("Update…"
   opens Sparkle's window; × hides it until next launch). With no window, Sparkle alerts as before.

@@ -36,12 +36,12 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     /// Monochrome tex mark, ~16 pt tall, adapts to light/dark menu bars.
     static let templateMark: NSImage = {
         let svg = """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="328 211 368 582" width="368" height="582">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="\(Logo.markViewBox)" width="416" height="644">
           <path d="\(Logo.markPath)" fill="#000000"/>
         </svg>
         """
         let img = NSImage(data: Data(svg.utf8)) ?? NSImage(size: NSSize(width: 10, height: 16))
-        img.size = NSSize(width: 16 * 368 / 582, height: 16)
+        img.size = NSSize(width: 16 * Logo.markAspect, height: 16)
         img.isTemplate = true
         return img
     }()

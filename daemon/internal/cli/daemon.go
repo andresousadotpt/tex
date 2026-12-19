@@ -107,7 +107,24 @@ func runForeground(socket string) error {
 		env = os.Environ()
 	}
 
-	srv := server.New(server.Config{SocketPath: socket, Env: env})
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	statePath := filepath.Join(filepath.Dir(socket), "state.json")
+	srv := server.New(server.Config{
+		SocketPath: socket,
+		Env:        env,
+		StatePath:  statePath,
+		CLIPath:    self,
+	})
+	if err := srv.Restore(); err != nil {
+		// Start empty, but keep the file out of the way rather than overwrite it.
+		log.Printf("not restoring saved sessions: %v", err)
+		if err := os.Rename(statePath, statePath+".unreadable"); err != nil {
+			log.Printf("moving %s aside: %v", statePath, err)
+		}
+	}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
 	go func() {

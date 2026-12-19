@@ -7,6 +7,8 @@ struct SidebarActions {
     var newSession: () -> Void
     var filter: () -> Void
     var killPane: (String) -> Void
+    /// Middle click on a row: closes the tab (every pane in it).
+    var closeTab: ([Pane]) -> Void
     var newPaneIn: (String) -> Void
     var renameSession: (Session) -> Void
     var renamePane: (Pane) -> Void
@@ -43,16 +45,19 @@ struct SidebarView: View {
                     ForEach(rows, id: \.session.id) { row in
                         let s = row.session
                         sessionHeader(s, first: s.id == rows.first?.session.id)
+                        let badges = slotBadges(s)
                         ForEach(PaneGroups.rows(row.panes, groups: ui.paneGroups[s.id] ?? [])) { r in
                             if let p = PaneGroups.representative(r, focused: ui.focusedPaneID) {
                                 PaneRow(model: model, pane: p, count: r.panes.count,
-                                        selected: r.panes.contains { $0.id == ui.focusedPaneID })
+                                        selected: r.panes.contains { $0.id == ui.focusedPaneID },
+                                        badge: badges[r.id])
                                     .contentShape(Rectangle())
                                     .onTapGesture { actions.select(p.id) }
+                                    .onMiddleClick { actions.closeTab(r.panes) }
                                     .contextMenu {
                                         Button("Show") { actions.select(p.id) }
                                         Button("Rename…") { actions.renamePane(p) }
-                                        Button("New Pane in “\(s.name)”") { actions.newPaneIn(s.id) }
+                                        Button("New Tab in “\(s.name)”") { actions.newPaneIn(s.id) }
                                         Divider()
                                         Button(p.isRunning ? "Stop Pane" : "Remove Pane") { actions.killPane(p.id) }
                                     }
@@ -136,12 +141,20 @@ struct SidebarView: View {
         .help(help)
     }
 
+    /// ⌘ held: the ⌘1…⌘9 badge for each tab of the current session, by row id. Counted over
+    /// all of the session's tabs, so a sidebar filter doesn't renumber them.
+    private func slotBadges(_ s: Session) -> [String: String] {
+        guard ui.commandHeld, s.id == ui.sessionID else { return [:] }
+        let tabs = PaneGroups.rows(s.panes, groups: ui.paneGroups[s.id] ?? [])
+        var out: [String: String] = [:]
+        for (i, t) in tabs.enumerated() {
+            if let b = CommandHoldTracker.badge(index: i, count: tabs.count) { out[t.id] = b }
+        }
+        return out
+    }
+
     private func sessionHeader(_ s: Session, first: Bool) -> some View {
         let unread = UnreadStore.shared.isUnread(s.id)
-        let badge = ui.commandHeld
-            ? model.sessions.firstIndex(where: { $0.id == s.id }).flatMap {
-                CommandHoldTracker.badge(index: $0, count: model.sessions.count) }
-            : nil
         return HStack(spacing: 6) {
             Text(s.name)
                 .font(.system(size: 11, weight: .semibold))
@@ -155,31 +168,12 @@ struct SidebarView: View {
         }
         .padding(.leading, 18)
         .padding(.trailing, 16)
-        // ⌘ held: the slot badge slides in over the row from the right, on a scrim that
-        // fades out to the left so the session name stays readable.
-        .overlay(alignment: .trailing) {
-            if let badge {
-                HStack(spacing: 0) {
-                    LinearGradient(colors: [Color.texWindow.opacity(0), Color.texWindow],
-                                   startPoint: .leading, endPoint: .trailing)
-                        .frame(width: 36)
-                    SlotBadge(text: badge)
-                        .padding(.leading, 2)
-                        .padding(.trailing, 16)
-                        .frame(maxHeight: .infinity)
-                        .background(Color.texWindow)
-                }
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-        .clipped()
-        .animation(.easeOut(duration: 0.18), value: badge)
         .padding(.top, first ? 8 : 16)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, minHeight: 17, alignment: .leading)
         .contentShape(Rectangle())
         .contextMenu {
-            Button("New Pane") { actions.newPaneIn(s.id) }
+            Button("New Tab") { actions.newPaneIn(s.id) }
             Button("Rename…") { actions.renameSession(s) }
             Button(unread ? "Mark as Read" : "Mark as Unread") { UnreadStore.shared.toggle(s.id) }
             Divider()
@@ -210,6 +204,8 @@ struct PaneRow: View {
     /// Panes in this row: more than one for a split group.
     var count = 1
     let selected: Bool
+    /// ⌘ held: the shortcut that selects this tab ("⌘1").
+    var badge: String? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -234,6 +230,25 @@ struct PaneRow: View {
         .padding(.trailing, 10)
         .frame(height: 28)
         .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.texRowSelected : Color.clear))
+        // ⌘ held: the slot badge slides in from the right over the row's status, on a scrim
+        // that fades out to the left so the title stays readable.
+        .overlay(alignment: .trailing) {
+            if let badge {
+                let bg = selected ? Color.texRowSelected : Color.texWindow
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [bg.opacity(0), bg], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 28)
+                    SlotBadge(text: badge, onSelected: selected)
+                        .padding(.leading, 2)
+                        .padding(.trailing, 6)
+                        .frame(maxHeight: .infinity)
+                        .background(bg)
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .animation(.easeOut(duration: 0.18), value: badge)
         .padding(.horizontal, 8)
         .padding(.vertical, 1)
     }

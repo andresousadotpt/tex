@@ -30,6 +30,7 @@ type Conn struct {
 	stopper sync.Once
 	wdone   chan struct{} // writer exited
 	kind    string        // "app" | "cli"
+	peerPID int           // the client's pid (LOCAL_PEERPID), 0 if unknown
 
 	stylesMu sync.Mutex
 	styles   *screen.StyleTable

@@ -47,18 +47,25 @@ struct CommandHoldTracker {
         return true
     }
 
-    /// ⌘1…⌘8 pick sessions by sidebar position, ⌘9 the last one (`selectSessionSlot`).
-    /// The slot shown for the session at `index` of `count`, or nil.
+    /// ⌘1…⌘8 pick the current session's tabs by sidebar position, ⌘9 the last one
+    /// (`selectTabSlot`). The slot shown for the tab at `index` of `count`, or nil.
     static func slot(index: Int, count: Int) -> Int? {
         guard index >= 0, index < count else { return nil }
         if index < 8 { return index + 1 }
         return index == count - 1 ? 9 : nil
     }
 
-    /// The current binding for the session at `index` ("⌘1"), honouring user rebinding.
+    /// The tab index that slot `n` (1…9) selects among `count` tabs, or nil.
+    static func index(slot n: Int, count: Int) -> Int? {
+        guard count > 0, (1...9).contains(n) else { return nil }
+        if n == 9 { return count - 1 }
+        return n <= count ? n - 1 : nil
+    }
+
+    /// The current binding for the tab at `index` ("⌘1"), honouring user rebinding.
     static func badge(index: Int, count: Int) -> String? {
         guard let n = slot(index: index, count: count),
-              let d = ShortcutStore.shared.combo("session-\(n)")?.display, !d.isEmpty else { return nil }
+              let d = ShortcutStore.shared.combo("tab-\(n)")?.display, !d.isEmpty else { return nil }
         return d
     }
 }

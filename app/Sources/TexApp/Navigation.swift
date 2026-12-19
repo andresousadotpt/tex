@@ -89,7 +89,7 @@ extension MainWindowController {
     private func setCommandHeld(_ on: Bool) {
         if ui.commandHeld != on { ui.commandHeld = on }
         let n = nav
-        if on && !ui.sidebarVisible && !model.sessions.isEmpty {
+        if on && !ui.sidebarVisible && !currentTabs.isEmpty {
             if n.holdOverlay == nil {
                 let h = PassthroughHostingView(rootView: CommandHoldOverlay(model: model, ui: ui))
                 h.safeAreaRegions = []

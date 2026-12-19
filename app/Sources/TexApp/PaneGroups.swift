@@ -1,10 +1,11 @@
 import Foundation
 
-/// Split groups, like Rex tabs: the panes of one split layout share a single sidebar row.
-/// A session has one active layout on screen and any number of parked ones (other splits
-/// the user switched away from). A pane outside every layout is a row of its own.
+/// Tabs, like Rex tabs. Nomenclature: a *pane* is one shell (one daemon pane, one card
+/// on screen); a *tab* is one sidebar row, either a lone pane or every pane of a split
+/// layout. A session has one active layout on screen and any number of parked ones (other
+/// splits the user switched away from). A pane outside every layout is a tab of its own.
 enum PaneGroups {
-    /// One sidebar row: a lone pane, or every pane of a split group.
+    /// One tab (sidebar row): a lone pane, or every pane of a split group.
     struct Row: Identifiable {
         var panes: [Pane]
         var id: String { panes.first?.id ?? "" }
@@ -29,10 +30,18 @@ enum PaneGroups {
         return rows
     }
 
-    /// Every pane id of `sessions` in sidebar order: sessions in order, each session's rows,
-    /// and a split row's panes in layout order.
-    static func cycleOrder(_ sessions: [Session], groups: [String: [[String]]]) -> [String] {
-        sessions.flatMap { s in rows(s.panes, groups: groups[s.id] ?? []).flatMap { $0.panes.map(\.id) } }
+    /// Every tab of `sessions` in sidebar order (sessions in order, then each session's
+    /// rows), as the pane ids of each tab in layout order.
+    static func cycleOrder(_ sessions: [Session], groups: [String: [[String]]]) -> [[String]] {
+        sessions.flatMap { s in rows(s.panes, groups: groups[s.id] ?? []).map { $0.panes.map(\.id) } }
+    }
+
+    /// The pane ⌃⇥ (`d` = 1) or ⌃⇧⇥ (`d` = -1) lands on: the first pane of the next or
+    /// previous tab, wrapping around. It never steps through the panes of a split.
+    static func step(_ order: [[String]], from focused: String?, by d: Int) -> String? {
+        guard order.count > 1 else { return nil }
+        let i = order.firstIndex { $0.contains(focused ?? "") } ?? (d > 0 ? -1 : 0)
+        return order[(i + d + order.count) % order.count].first
     }
 
     /// The pane a row stands for: the focused one if it is in the row, else the first.

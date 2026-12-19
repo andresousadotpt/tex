@@ -95,7 +95,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertNotNil(h.modifiersChanged(commandOnly: true, anyModifier: true))
     }
 
-    func testSessionSlots() {
+    func testTabSlots() {
         XCTAssertEqual(CommandHoldTracker.slot(index: 0, count: 3), 1)
         XCTAssertEqual(CommandHoldTracker.slot(index: 2, count: 3), 3, "the last of few keeps its ⌘n")
         XCTAssertEqual(CommandHoldTracker.slot(index: 7, count: 12), 8)
@@ -104,7 +104,21 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(CommandHoldTracker.slot(index: 8, count: 9), 9)
         XCTAssertNil(CommandHoldTracker.slot(index: 3, count: 3))
         XCTAssertEqual(CommandHoldTracker.badge(index: 0, count: 2),
-                       ShortcutStore.shared.combo("session-1")?.display)
+                       ShortcutStore.shared.combo("tab-1")?.display)
+        // ⌘n selects the tab its badge is on.
+        XCTAssertEqual(CommandHoldTracker.index(slot: 1, count: 3), 0)
+        XCTAssertEqual(CommandHoldTracker.index(slot: 3, count: 3), 2)
+        XCTAssertNil(CommandHoldTracker.index(slot: 4, count: 3))
+        XCTAssertEqual(CommandHoldTracker.index(slot: 9, count: 3), 2, "⌘9 is the last tab")
+        XCTAssertEqual(CommandHoldTracker.index(slot: 9, count: 12), 11)
+        XCTAssertNil(CommandHoldTracker.index(slot: 1, count: 0))
+        for count in 1...12 {
+            for i in 0..<count {
+                if let n = CommandHoldTracker.slot(index: i, count: count) {
+                    XCTAssertEqual(CommandHoldTracker.index(slot: n, count: count), i)
+                }
+            }
+        }
     }
 
     // MARK: focus history

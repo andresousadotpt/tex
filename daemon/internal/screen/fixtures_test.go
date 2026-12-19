@@ -92,7 +92,9 @@ func buildFixtures(t *testing.T) map[string]any {
 	exited.Status, exited.ExitCode, exited.BellCount = proto.StatusExited, &code, 2
 	exited.CreatedAt = ts.Add(time.Minute)
 	exited.Name = "tests"
-	session := proto.Session{ID: "s_7f3a", Name: "tex", CreatedAt: ts, Clients: 1, Panes: []proto.Pane{running, exited}}
+	resumable := running
+	resumable.Resume = &proto.PaneResume{Agent: "claude", ReportedAt: ts.Add(30 * time.Second)}
+	session := proto.Session{ID: "s_7f3a", Name: "tex", CreatedAt: ts, Clients: 1, Panes: []proto.Pane{resumable, exited}}
 	title, cwd, bells := "vim PROTOCOL.md", "/Users/me/repos/personal/tex/app", 3
 
 	full, partial := screenFixtures(t)
@@ -128,11 +130,14 @@ func buildFixtures(t *testing.T) map[string]any {
 			Fg: "#C9CCD4", Bg: "#0D0E11", Cursor: "#FF7A1F",
 			Palette: []string{"#1C1E24", "#E5534B", "#6FCF97", "#F2C14A", "#79C0FF", "#D2A8FF", "#56D4DD", "#C9CCD4",
 				"#4B5060", "#FF7B72", "#7EE787", "#FFD580", "#A5D6FF", "#E2C5FF", "#8AE9F0", "#F2F3F6"}}},
-		"requests/close_pane":    proto.Request{Type: "close_pane", ID: id(15), PaneID: "p_04ab"},
-		"requests/close_session": proto.Request{Type: "close_session", ID: id(16), SessionID: "s_7f3a"},
-		"requests/undo_close":    proto.Request{Type: "undo_close", ID: id(17)},
-		"requests/subscribe":     proto.Request{Type: "subscribe", ID: id(12)},
-		"requests/shutdown":      proto.Request{Type: "shutdown", ID: id(13)},
+		"requests/close_pane":       proto.Request{Type: "close_pane", ID: id(15), PaneID: "p_04ab"},
+		"requests/close_session":    proto.Request{Type: "close_session", ID: id(16), SessionID: "s_7f3a"},
+		"requests/undo_close":       proto.Request{Type: "undo_close", ID: id(17)},
+		"requests/subscribe":        proto.Request{Type: "subscribe", ID: id(12)},
+		"requests/shutdown":         proto.Request{Type: "shutdown", ID: id(13)},
+		"requests/shutdown_discard": proto.Request{Type: "shutdown", ID: id(21), Discard: true},
+		"requests/agent_report": proto.Request{Type: "agent_report", ID: id(20), PaneID: "p_91c2", Agent: "claude",
+			AgentSessionID: "7c1e0b52-93a4-4d1f-a6f0-2f4b8e1d9c33", Cwd: "/Users/me/repos/personal/tex"},
 
 		// Replies.
 		"replies/hello_ok":        proto.HelloOK{Type: "hello_ok", Re: id(1), Version: 1, PID: 5945, StartedAt: ts, Engine: "libghostty-vt 0.1.0", DaemonVersion: "0.1.0"},

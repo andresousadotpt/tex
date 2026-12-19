@@ -87,6 +87,50 @@ step "killing session e2e"
 "$bin" kill e2e >/dev/null || fail "tex kill e2e"
 if grep -q '^e2e[[:space:]]' <<<"$("$bin" ls)"; then fail "session e2e still listed"; fi
 
+restart_daemon() {
+  "$bin" daemon stop "$@" >/dev/null || fail "tex daemon stop $*"
+  for _ in $(seq 1 50); do kill -0 "$daemon_pid" 2>/dev/null || break; sleep 0.1; done
+  "$bin" daemon
+  daemon_pid="$(awk '$1 == "pid:" {print $2}' <<<"$("$bin" daemon status)")"
+  [[ -n "$daemon_pid" ]] || fail "daemon did not restart"
+}
+json_get() { plutil -extract "$1" raw -o - "$2" 2>/dev/null; }
+
+step "installing the claude hook (temp HOME)"
+"$bin" integrations install claude >/dev/null || fail "integrations install claude"
+"$bin" integrations status claude >/dev/null || fail "integrations status claude"
+json_get hooks.SessionStart.0.hooks.0.command "$HOME/.claude/settings.json" >"$t/hook.sh" \
+  || fail "no hook in settings.json"
+
+step "an agent named claude reports from a pane"
+sid=7c1e0b52-93a4-4d1f-a6f0-2f4b8e1d9c33
+mkdir -p "$t/proj"
+printf '{"session_id":"%s","cwd":"%s"}' "$sid" "$t/proj" >"$t/hook.json"
+# Runs as `claude <script> --model opus` (argv[0] from exec -a), the hook's grandparent.
+printf '/bin/sh %s < %s\nexec sleep 60\n' "$t/hook.sh" "$t/hook.json" >"$t/agent.sh"
+"$bin" new -d -s agent -c "$t/proj" -- /bin/bash -c "exec -a claude /bin/sh $t/agent.sh --model opus" >/dev/null \
+  || fail "tex new agent"
+state="$t/state.json"
+for _ in $(seq 1 50); do
+  if grep -q -- '"--resume"' "$state" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -q -- '"--resume"' "$state" 2>/dev/null || fail "no resume record saved"
+[[ "$(json_get sessions.0.panes.0.resume.command.2 "$state")" == "$sid" ]] || fail "wrong resume command"
+[[ "$(json_get sessions.0.panes.0.resume.command.3 "$state")" == "--model" ]] || fail "flags not kept"
+[[ "$(stat -f %Lp "$state")" == 600 ]] || fail "state.json is not 0600"
+pane_id="$(json_get sessions.0.panes.0.id "$state")"
+
+step "restarting the daemon restores the session with its ids"
+restart_daemon
+grep -q "$pane_id" <<<"$("$bin" ls -p)" || fail "pane $pane_id not restored: $("$bin" ls -p)"
+
+step "stop --discard forgets the saved sessions"
+restart_daemon --discard
+if [[ -e "$state" ]] && grep -q "$pane_id" "$state"; then fail "state.json kept the discarded pane"; fi
+if grep -q "$pane_id" <<<"$("$bin" ls -p)"; then fail "discarded pane came back"; fi
+"$bin" integrations uninstall claude >/dev/null || fail "integrations uninstall claude"
+
 step "stopping daemon"
 "$bin" daemon stop >/dev/null || fail "tex daemon stop"
 if "$bin" daemon status >/dev/null 2>&1; then fail "daemon still running after stop"; fi

@@ -201,8 +201,10 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         if Appearance.shared.isGlass {
-            // The translucent card behind shows through cells with the default background.
+            // Keep the terminal dark like Rex: only a trace of the blurred desktop shows through.
             ctx.clear(dirtyRect)
+            ctx.setFillColor((buffer?.bg ?? Theme.cardBG.cgColor).copy(alpha: Theme.glassTerminalAlpha) ?? Theme.cardBG.cgColor)
+            ctx.fill(dirtyRect)
         } else {
             ctx.setFillColor(buffer?.bg ?? Theme.cardBG.cgColor)
             ctx.fill(dirtyRect)
@@ -222,17 +224,22 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
                 ctx.setFillColor(c)
                 ctx.fill(CGRect(x: inset.left + x, y: top, width: w, height: ch))
             }
+            var selRect: CGRect?
             if let cm = copyMode {
                 if let r = cm.selectionColumns(row: buf.topRow + y, cols: buf.cols) {
-                    fillSelection(ctx, CGRect(x: inset.left + CGFloat(r.lowerBound) * cw, y: top, width: CGFloat(r.count) * cw, height: ch))
+                    selRect = CGRect(x: inset.left + CGFloat(r.lowerBound) * cw, y: top, width: CGFloat(r.count) * cw, height: ch)
                 }
             } else if let sel, y >= sel.0.y, y <= sel.1.y {
                 let c0 = y == sel.0.y ? sel.0.x : 0
                 let c1 = y == sel.1.y ? sel.1.x : buf.cols
                 if c1 > c0 {
-                    fillSelection(ctx, CGRect(x: inset.left + CGFloat(c0) * cw, y: top, width: CGFloat(c1 - c0) * cw, height: ch))
+                    selRect = CGRect(x: inset.left + CGFloat(c0) * cw, y: top, width: CGFloat(c1 - c0) * cw, height: ch)
                 }
             }
+            // Themes with their own selection colours (Rex) draw it over the text, below.
+            let colours = Appearance.shared.colors
+            let themedSelection = colours.selectionBG != nil && colours.selectionFG != nil
+            if let selRect, !themedSelection { fillSelection(ctx, selRect, color: Theme.accent.withAlphaComponent(0.28)) }
             let segs = buf.find?.matches.filter { $0.y == y } ?? []
             for m in segs where !m.sel {
                 ctx.setFillColor(Theme.findMatch.cgColor)
@@ -241,6 +248,9 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             let baseline = top + fonts.ascent
             for t in r.texts { drawLine(t.line, ctx: ctx, x: inset.left + t.x, baseline: baseline) }
             for m in segs where m.sel { drawSelectedMatch(m, buf: buf, ctx: ctx, top: top) }
+            if let selRect, themedSelection, let bg = colours.selectionBG, let fg = colours.selectionFG {
+                drawThemedSelection(selRect, row: y, buf: buf, ctx: ctx, bg: bg, fg: fg.cgColor, baseline: baseline)
+            }
             for d in r.decos {
                 ctx.setFillColor(d.color)
                 if d.underline > 0 {
@@ -276,8 +286,8 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     /// Selection highlight, with rounded corners when Settings asks for them.
-    private func fillSelection(_ ctx: CGContext, _ rect: CGRect) {
-        ctx.setFillColor(Theme.accent.withAlphaComponent(0.28).cgColor)
+    private func fillSelection(_ ctx: CGContext, _ rect: CGRect, color: NSColor) {
+        ctx.setFillColor(color.cgColor)
         let r = look.selectionCornerRadius(cellHeight: fonts.cellHeight)
         if r > 0 {
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
@@ -285,6 +295,17 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         } else {
             ctx.fill(rect)
         }
+    }
+
+    /// A theme's own selection, as in Rex: a solid fill with the selected text redrawn on it
+    /// in the theme's selection text colour.
+    private func drawThemedSelection(_ rect: CGRect, row y: Int, buf: TerminalBuffer, ctx: CGContext,
+                                     bg: NSColor, fg: CGColor, baseline: CGFloat) {
+        fillSelection(ctx, rect, color: bg)
+        ctx.saveGState()
+        ctx.clip(to: rect)
+        for t in render(row: y, buf: buf, fgOverride: fg).texts { drawLine(t.line, ctx: ctx, x: inset.left + t.x, baseline: baseline) }
+        ctx.restoreGState()
     }
 
     /// Copy mode's own cursor: an accent block outline, distinct from the shell's cursor.
@@ -466,8 +487,10 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         return CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: attrs))
     }
 
-    private func render(row y: Int, buf: TerminalBuffer) -> RowRender {
-        if let r = rowCache[y] { return r }
+    /// Builds (and caches) a row's backgrounds, text and decorations. With `fgOverride`, every
+    /// glyph uses that colour (selected text) and the result isn't cached.
+    private func render(row y: Int, buf: TerminalBuffer, fgOverride: CGColor? = nil) -> RowRender {
+        if fgOverride == nil, let r = rowCache[y] { return r }
         let cw = fonts.cellWidth
         let kern = cw - fonts.advance
         var r = RowRender(bgs: [], texts: [], decos: [])
@@ -480,6 +503,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             var fg = st.fg ?? buf.fg
             if let mc = look.effectiveMinimumContrast { fg = Contrast.adjusted(fg: fg, bg: st.bg ?? buf.bg, minimum: mc) }
             if st.dim { fg = fg.copy(alpha: 0.5) ?? fg }
+            if let fgOverride { fg = fgOverride }
             if !run.isBlank {
                 if run.isASCII && run.width == 1 {
                     let trimmed = run.text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
@@ -496,7 +520,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             }
             col += run.cells
         }
-        rowCache[y] = r
+        if fgOverride == nil { rowCache[y] = r }
         return r
     }
 

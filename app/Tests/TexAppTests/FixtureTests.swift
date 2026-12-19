@@ -33,6 +33,8 @@ final class FixtureTests: XCTestCase {
                 let m = try d.decode(SessionsMsg.self, from: data)
                 XCTAssertFalse(m.sessions.isEmpty, name)
                 XCTAssertFalse(m.sessions[0].panes.isEmpty, name)
+                XCTAssertEqual(m.sessions[0].panes.first?.resumeAgent, "claude", name)
+                XCTAssertNil(m.sessions[0].panes.last?.resumeAgent, name)
             case "session_created": _ = try d.decode(SessionCreated.self, from: data)
             case "pane_created": _ = try d.decode(PaneCreated.self, from: data)
             case "hello_ok":
@@ -112,7 +114,10 @@ final class FixtureTests: XCTestCase {
             case "list": return Req.list()
             case "status": return Req.status()
             case "subscribe": return Req.subscribe()
-            case "shutdown": return Req.shutdown()
+            case "shutdown": return Req.shutdown(discard: f["discard"] as? Bool ?? false)
+            case "agent_report": return Req.agentReport(pane, agent: f["agent"] as? String ?? "",
+                                                        sessionID: f["agent_session_id"] as? String ?? "",
+                                                        cwd: f["cwd"] as? String ?? "")
             case "attach": return Req.attach(pane, cols: cols, rows: rows)
             case "resize": return Req.resize(pane, cols: cols, rows: rows)
             case "detach": return Req.detach(pane)

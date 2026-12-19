@@ -66,6 +66,16 @@ var dropFromBase = map[string]bool{
 	"GHOSTTY_RESOURCES_DIR": true, "GHOSTTY_BIN_DIR": true, "GHOSTTY_SHELL_FEATURES": true,
 	"KITTY_WINDOW_ID": true, "ALACRITTY_WINDOW_ID": true, "VSCODE_INJECTION": true,
 	"LINES": true, "COLUMNS": true,
+	"TEX_CLI": true,
+}
+
+// paneEnv is PaneEnv for this server, plus TEX_CLI.
+func (s *Server) paneEnv(paneID, sessionID, cwd string) []string {
+	env := PaneEnv(s.cfg.Env, s.cfg.SocketPath, paneID, sessionID, cwd)
+	if s.cfg.CLIPath != "" {
+		env = append(env, "TEX_CLI="+s.cfg.CLIPath)
+	}
+	return env
 }
 
 // PaneEnv builds a pane's environment: base minus terminal-specific vars,

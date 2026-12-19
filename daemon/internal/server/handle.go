@@ -267,9 +267,16 @@ func (s *Server) dispatch(c *Conn, r *proto.Request) {
 		c.reply(ok(r.ID))
 		c.SendEvent(proto.Sessions{Type: "sessions", Sessions: s.list()})
 
+	case "agent_report":
+		if err := s.agentReport(c.peerPID, r.PaneID, r.Agent, r.AgentSessionID, r.Cwd); err != nil {
+			fail(err)
+			return
+		}
+		c.reply(ok(r.ID))
+
 	case "shutdown":
 		c.reply(ok(r.ID))
-		go s.Shutdown()
+		go s.shutdown(r.Discard)
 
 	default:
 		c.reply(proto.Error{Type: "error", Re: r.ID, Message: "unknown type " + r.Type})

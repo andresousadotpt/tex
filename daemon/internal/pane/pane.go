@@ -62,6 +62,12 @@ type Config struct {
 	Theme           screen.Theme
 	ScrollbackLines uint
 	Hooks           Hooks
+	// Launch, when set, is the argv actually started; Command is still what the
+	// pane lists. A restored pane uses it to resume an agent first.
+	Launch []string
+	// CreatedAt and Name restore a saved pane; zero values mean now and none.
+	CreatedAt time.Time
+	Name      string
 }
 
 type sub struct {
@@ -132,6 +138,7 @@ func Start(cfg Config) (*Pane, error) {
 		SessionID:    cfg.SessionID,
 		Command:      append([]string(nil), cfg.Command...),
 		CreatedAt:    time.Now().UTC(),
+		name:         cfg.Name,
 		cfg:          cfg,
 		theme:        cfg.Theme,
 		cols:         cfg.Cols,
@@ -172,8 +179,15 @@ func Start(cfg Config) (*Pane, error) {
 		return nil, err
 	}
 	p.term, p.rd, p.enc = term, rd, enc
+	if !cfg.CreatedAt.IsZero() {
+		p.CreatedAt = cfg.CreatedAt
+	}
 
-	cmd := exec.Command(cfg.Command[0], cfg.Command[1:]...)
+	argv := cfg.Command
+	if len(cfg.Launch) > 0 {
+		argv = cfg.Launch
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = cfg.Cwd
 	cmd.Env = cfg.Env
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{
@@ -182,7 +196,7 @@ func Start(cfg Config) (*Pane, error) {
 	})
 	if err != nil {
 		p.freeNative()
-		return nil, fmt.Errorf("pane: start %q: %w", cfg.Command[0], err)
+		return nil, fmt.Errorf("pane: start %q: %w", argv[0], err)
 	}
 	p.ptmx, p.cmd, p.pid = ptmx, cmd, cmd.Process.Pid
 

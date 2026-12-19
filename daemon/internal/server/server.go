@@ -20,6 +20,7 @@ import (
 
 	"tex/internal/pane"
 	"tex/internal/proto"
+	"tex/internal/resume"
 	"tex/internal/screen"
 )
 
@@ -36,6 +37,14 @@ type Config struct {
 	CloseGrace time.Duration
 	// ClosedMax bounds the closed stack (0 = DefaultClosedMax).
 	ClosedMax int
+	// StatePath is where sessions are saved for the next start ("" = not
+	// saved). See state.go.
+	StatePath string
+	// Proc reads the process table for agent_report (nil = the real one).
+	Proc resume.Proc
+	// CLIPath is given to panes as TEX_CLI, so an agent's hook can run
+	// `tex __internal agent-report` ("" = not set).
+	CLIPath string
 }
 
 // Session is a named group of panes.
@@ -58,8 +67,13 @@ type Server struct {
 	panes    map[string]*pane.Pane
 	conns    map[*Conn]struct{}
 	ln       net.Listener
-	titles   map[string]string // last title seen by the poller
-	closed   []*closedItem     // closed, reopenable items; newest last
+	titles   map[string]string       // last title seen by the poller
+	closed   []*closedItem           // closed, reopenable items; newest last
+	resumes  map[string]*resumeEntry // pane id → how to resume its agent
+
+	saveCh      chan struct{}
+	saveMu      sync.Mutex // serialises writes of the state file
+	saveStopped bool       // guarded by mu; set once shutdown has saved
 
 	changeCh     chan struct{}
 	shutdownCh   chan struct{}
@@ -84,6 +98,8 @@ func New(cfg Config) *Server {
 		panes:      map[string]*pane.Pane{},
 		conns:      map[*Conn]struct{}{},
 		titles:     map[string]string{},
+		resumes:    map[string]*resumeEntry{},
+		saveCh:     make(chan struct{}, 1),
 		changeCh:   make(chan struct{}, 1),
 		shutdownCh: make(chan struct{}),
 	}
@@ -107,6 +123,7 @@ func (s *Server) Serve(ln net.Listener) error {
 	s.mu.Unlock()
 	go s.debounceLoop()
 	go s.pollLoop()
+	go s.saveLoop()
 	for {
 		nc, err := ln.Accept()
 		if err != nil {
@@ -128,6 +145,7 @@ func (s *Server) Serve(ln net.Listener) error {
 			continue
 		}
 		c := newConn(s, nc)
+		c.peerPID = peerPID(nc)
 		s.mu.Lock()
 		s.conns[c] = struct{}{}
 		s.mu.Unlock()
@@ -157,11 +175,16 @@ func peerAllowed(nc net.Conn) bool {
 	return allowed
 }
 
-// Shutdown SIGHUPs every pane and stops accepting connections.
-func (s *Server) Shutdown() {
+// Shutdown saves the sessions for the next start, SIGHUPs every pane and
+// stops accepting connections.
+func (s *Server) Shutdown() { s.shutdown(false) }
+
+// shutdown is Shutdown; with discard it deletes the saved sessions instead.
+func (s *Server) shutdown(discard bool) {
 	s.shutdownOnce.Do(func() {
 		log.Printf("shutting down")
 		close(s.shutdownCh)
+		s.stopSaving(discard)
 		s.mu.Lock()
 		panes := make([]*pane.Pane, 0, len(s.panes))
 		for _, p := range s.panes {
@@ -195,6 +218,7 @@ func (s *Server) Shutdown() {
 
 // changed schedules a debounced `sessions` push. Never blocks.
 func (s *Server) changed() {
+	s.requestSave()
 	select {
 	case s.changeCh <- struct{}{}:
 	default:
@@ -244,6 +268,7 @@ func (s *Server) pollLoop() {
 		case <-s.shutdownCh:
 			return
 		}
+		s.expireResumes(time.Now())
 		s.mu.Lock()
 		panes := make([]*pane.Pane, 0, len(s.panes))
 		for _, p := range s.panes {
@@ -312,7 +337,7 @@ func (s *Server) list() []proto.Session {
 	for _, ss := range s.sessions {
 		ps := proto.Session{ID: ss.ID, Name: ss.Name, CreatedAt: ss.CreatedAt, Panes: []proto.Pane{}}
 		for _, p := range ss.Panes {
-			ps.Panes = append(ps.Panes, p.Info())
+			ps.Panes = append(ps.Panes, s.paneInfoLocked(p))
 		}
 		for c := range s.conns {
 			if c.attachedTo(ss.ID) {
@@ -396,15 +421,21 @@ func expandHome(p string) string {
 	return p
 }
 
-// startPane spawns a pane; caller holds s.mu.
+// startPaneLocked spawns a new pane; caller holds s.mu.
 func (s *Server) startPaneLocked(sessionID string, spec paneSpec) (*pane.Pane, error) {
 	id := newID("p_", func(id string) bool { _, ok := s.panes[id]; return ok || s.closedPaneIDLocked(id) })
+	return s.startPaneWithLocked(id, sessionID, spec, pane.Config{})
+}
+
+// startPaneWithLocked spawns pane id. extra carries Launch, CreatedAt and Name
+// for a restored pane. Caller holds s.mu.
+func (s *Server) startPaneWithLocked(id, sessionID string, spec paneSpec, extra pane.Config) (*pane.Pane, error) {
 	p, err := pane.Start(pane.Config{
 		ID:        id,
 		SessionID: sessionID,
 		Command:   spec.command,
 		Cwd:       spec.cwd,
-		Env:       PaneEnv(s.cfg.Env, s.cfg.SocketPath, id, sessionID, spec.cwd),
+		Env:       s.paneEnv(id, sessionID, spec.cwd),
 		Cols:      spec.cols,
 		Rows:      spec.rows,
 		Theme:     s.theme,
@@ -412,11 +443,15 @@ func (s *Server) startPaneLocked(sessionID string, spec paneSpec) (*pane.Pane, e
 			OnChange: s.changed,
 			OnExit:   s.paneExited,
 		},
+		Launch:    extra.Launch,
+		CreatedAt: extra.CreatedAt,
+		Name:      extra.Name,
 	})
 	if err != nil {
 		return nil, err
 	}
 	s.panes[id] = p
+	// Only the listed command is logged: a resume launch argv can hold secrets.
 	log.Printf("pane %s started: %v (pid %d) in %s", id, spec.command, p.PID(), spec.cwd)
 	return p, nil
 }
@@ -525,6 +560,7 @@ func (s *Server) killPane(id string) error {
 	p, ok := s.panes[id]
 	if ok {
 		s.removePaneLocked(p)
+		delete(s.resumes, id)
 	}
 	conns := s.connList()
 	s.mu.Unlock()

@@ -29,9 +29,13 @@ enum Theme {
     static var findNoMatch: NSColor { c.red }
     static var findMatch: NSColor { c.findMatch.withAlphaComponent(0.30) }
     static var findSelected: NSColor { c.findMatch }
-    /// Darkens the pane behind the matches while a find is active.
-    static var findDim: NSColor { NSColor.black.withAlphaComponent(0.45) }
-    static var findSelectedText: NSColor { NSColor(hex: Appearance.shared.theme.termBg) ?? .black }
+    /// How opaque the terminal background is in the Glass style.
+    static let glassTerminalAlpha: CGFloat = 0.94
+    /// Fades the pane behind the matches while a find is active (towards white in light themes).
+    static var findDim: NSColor {
+        Appearance.shared.active.isLight ? NSColor.white.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.45)
+    }
+    static var findSelectedText: NSColor { NSColor(hex: Appearance.shared.active.termBg) ?? .black }
     static var group: NSColor { c.group }
     static var divider: NSColor { c.divider }
     static var control: NSColor { c.control }
@@ -212,10 +216,13 @@ final class TerminalFonts {
 
 /// Logo artwork, embedded so the app renders it without bundle resources (NSImage reads SVG).
 enum Logo {
-    static let markPath = "M410 211H481V385H696V507H591V458H481V793H410V458H328V385H410Z"
+    static let markPath = "M404 190H500V384H720V544H608V480H500V834H404V480H304V384H404Z"
+    /// Bounding box of `markPath`, as an SVG viewBox and its width/height ratio.
+    static let markViewBox = "304 190 416 644"
+    static let markAspect: CGFloat = 416.0 / 644.0
 
     static let markSVG = """
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="328 211 368 582" width="368" height="582">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="\(markViewBox)" width="416" height="644">
       <path d="\(markPath)" fill="#FF7A1F"/>
     </svg>
     """
@@ -226,8 +233,8 @@ enum Logo {
         <radialGradient id="bg" cx="50%" cy="42%" r="75%">
           <stop offset="0" stop-color="#232325"/><stop offset="1" stop-color="#161617"/>
         </radialGradient>
-        <linearGradient id="glyph" x1="328" y1="211" x2="696" y2="793" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stop-color="#FF7A1F"/><stop offset="1" stop-color="#E8530E"/>
+        <linearGradient id="glyph" x1="0" y1="190" x2="0" y2="834" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#FF8A2E"/><stop offset="1" stop-color="#EE5A10"/>
         </linearGradient>
       </defs>
       <rect width="1024" height="1024" rx="184" fill="url(#bg)"/>

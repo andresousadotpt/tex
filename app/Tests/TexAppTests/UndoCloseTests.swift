@@ -36,9 +36,9 @@ final class UndoCloseTests: XCTestCase {
             let before = shape(root)
             let rec = ClosedPaneRecord.capture(id, session: "s", in: root)
             XCTAssertTrue(root.remove(id))
-            let restored = rec.restore(into: root, focused: nil)
-            XCTAssertEqual(shape(restored), before, id)
-            XCTAssertEqual(restored.ratio, 0.3, accuracy: 0.0001, id)
+            XCTAssertTrue(rec.place(in: root), id)
+            XCTAssertEqual(shape(root), before, id)
+            XCTAssertEqual(root.ratio, 0.3, accuracy: 0.0001, id)
         }
     }
 
@@ -50,33 +50,51 @@ final class UndoCloseTests: XCTestCase {
         let ra = ClosedPaneRecord.capture("a", session: "s", in: root)
         XCTAssertTrue(root.remove("a"))
         XCTAssertEqual(shape(root), "c")
-        let r1 = ra.restore(into: root, focused: "c")
-        let r2 = rb.restore(into: r1, focused: "c")
-        XCTAssertEqual(shape(r2), before)
+        XCTAssertTrue(ra.place(in: root))
+        XCTAssertTrue(rb.place(in: root))
+        XCTAssertEqual(shape(root), before)
     }
 
-    func testRestoreFallsBackToNeighbourThenFocused() {
+    func testRestoreFallsBackToNeighbour() {
         // The sibling subtree changed (c went away): split the remaining neighbour.
-        let root = makeLayout()
-        let ra = ClosedPaneRecord.capture("a", session: "s", in: root)
-        XCTAssertTrue(root.remove("a"))
-        XCTAssertTrue(root.remove("c"))
-        XCTAssertTrue(root.remove("b") == false)  // root was the leaf b
+        let ra = ClosedPaneRecord.capture("a", session: "s", in: makeLayout())
         let other = LayoutNode(vertical: true, a: LayoutNode(pane: "b"), b: LayoutNode(pane: "d"))
-        XCTAssertEqual(shape(ra.restore(into: other, focused: "d")), "((a|b)/d)")
-
-        // No neighbour left: split the focused pane.
-        let lone = LayoutNode(vertical: false, a: LayoutNode(pane: "x"), b: LayoutNode(pane: "y"))
-        XCTAssertEqual(shape(ra.restore(into: lone, focused: "y")), "(x|(y|a))")
-
-        // Nothing at all: the pane alone.
-        XCTAssertEqual(shape(ra.restore(into: nil, focused: nil)), "a")
+        XCTAssertTrue(ra.fits(in: other))
+        XCTAssertTrue(ra.place(in: other))
+        XCTAssertEqual(shape(other), "((a|b)/d)")
     }
 
-    func testRestoreIsANoOpWhenPaneIsShown() {
+    /// Rex reopens a pane whose place is gone, or that was alone in its tab, as a tab of
+    /// its own, never as a split of whatever tab is on screen.
+    func testNoPlaceMeansOwnTab() {
+        let ra = ClosedPaneRecord.capture("a", session: "s", in: makeLayout())
+        let unrelated = LayoutNode(vertical: false, a: LayoutNode(pane: "x"), b: LayoutNode(pane: "y"))
+        XCTAssertFalse(ra.fits(in: unrelated))
+        XCTAssertFalse(ra.place(in: unrelated))
+        XCTAssertEqual(shape(unrelated), "(x|y)")
+
+        let alone = ClosedPaneRecord.capture("t", session: "s", in: LayoutNode(pane: "t"))
+        let shown = LayoutNode(vertical: false, a: LayoutNode(pane: "x"), b: LayoutNode(pane: "y"))
+        XCTAssertFalse(alone.fits(in: shown))
+        XCTAssertFalse(alone.place(in: shown))
+        XCTAssertEqual(shape(shown), "(x|y)")
+    }
+
+    func testCaptureFindsParkedTab() {
+        let shown = LayoutNode(pane: "x")
+        let parked = makeLayout()
+        let rec = ClosedPaneRecord.capture("c", session: "s", in: [shown, parked])
+        XCTAssertEqual(rec.siblingLeaves, ["b"])
+        XCTAssertFalse(rec.fits(in: shown))
+        XCTAssertTrue(parked.remove("c"))
+        XCTAssertTrue(rec.fits(in: parked))
+    }
+
+    func testPlaceIsANoOpWhenPaneIsShown() {
         let root = makeLayout()
         let rec = ClosedPaneRecord.capture("b", session: "s", in: root)
-        XCTAssertEqual(shape(rec.restore(into: root, focused: nil)), "(a|(b/c))")
+        XCTAssertFalse(rec.place(in: root))
+        XCTAssertEqual(shape(root), "(a|(b/c))")
     }
 
     func testStoreIsBoundedAndTakesByID() {

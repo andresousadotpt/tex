@@ -132,9 +132,10 @@ final class ShortcutStore {
         let pgUp = KeyCombo.fn(NSPageUpFunctionKey), pgDn = KeyCombo.fn(NSPageDownFunctionKey)
         let cmdShift: NSEvent.ModifierFlags = [.command, .shift], cmdOpt: NSEvent.ModifierFlags = [.command, .option]
         // Defaults follow Rex 1.0.1's built-in keymap wherever tex has the same command.
-        let sessionSlots: [ShortcutAction] = (1...9).map { n in
-            .init(id: "session-\(n)", title: n == 9 ? "Last Session" : "Session \(n)", group: .sessions,
-                  defaultCombo: k("\(n)"), selector: #selector(wc.selectSessionSlot(_:)))
+        // Rex's client.tab.goto: ⌘1…⌘8 pick the Nth tab of the current session, ⌘9 the last.
+        let tabSlots: [ShortcutAction] = (1...9).map { n in
+            .init(id: "tab-\(n)", title: n == 9 ? "Last Tab" : "Tab \(n)", group: .panes,
+                  defaultCombo: k("\(n)"), selector: #selector(wc.selectTabSlot(_:)))
         }
         var a: [ShortcutAction] = [
             .init(id: "new-window", title: "New Window", group: .window, defaultCombo: k("n", cmdShift), selector: #selector(ad.newWindow(_:))),
@@ -149,9 +150,8 @@ final class ShortcutStore {
             .init(id: "next-session", title: "Next Session", group: .sessions, defaultCombo: k("]", cmdShift), selector: #selector(wc.nextSession(_:))),
             .init(id: "previous-session", title: "Previous Session", group: .sessions, defaultCombo: k("[", cmdShift), selector: #selector(wc.previousSession(_:))),
         ]
-        a += sessionSlots
         a += [
-            .init(id: "new-pane", title: "New Pane", group: .panes, defaultCombo: k("t"), selector: #selector(wc.newPane(_:))),
+            .init(id: "new-pane", title: "New Tab", group: .panes, defaultCombo: k("t"), selector: #selector(wc.newPane(_:))),
             .init(id: "split-right", title: "Split Right", group: .panes, defaultCombo: k("d"), selector: #selector(wc.splitRight(_:))),
             .init(id: "split-down", title: "Split Down", group: .panes, defaultCombo: k("d", cmdShift), selector: #selector(wc.splitDown(_:))),
             .init(id: "split-left", title: "Split Left", group: .panes, defaultCombo: k(left, cmdShift), selector: #selector(wc.splitLeft(_:))),
@@ -160,8 +160,8 @@ final class ShortcutStore {
             .init(id: "zoom-pane", title: "Zoom Pane", group: .panes, defaultCombo: k("\r", cmdShift), selector: #selector(wc.toggleZoomPane(_:))),
             .init(id: "previous-pane", title: "Previous Pane", group: .panes, defaultCombo: k("["), selector: #selector(wc.focusPreviousPane(_:))),
             .init(id: "next-pane", title: "Next Pane", group: .panes, defaultCombo: k("]"), selector: #selector(wc.focusNextPane(_:))),
-            .init(id: "next-pane-all", title: "Next Pane in Any Session", group: .panes, defaultCombo: k("\t", .control), selector: #selector(wc.nextPaneAnySession(_:))),
-            .init(id: "previous-pane-all", title: "Previous Pane in Any Session", group: .panes, defaultCombo: k("\t", [.control, .shift]), selector: #selector(wc.previousPaneAnySession(_:))),
+            .init(id: "next-pane-all", title: "Next Tab in Any Session", group: .panes, defaultCombo: k("\t", .control), selector: #selector(wc.nextPaneAnySession(_:))),
+            .init(id: "previous-pane-all", title: "Previous Tab in Any Session", group: .panes, defaultCombo: k("\t", [.control, .shift]), selector: #selector(wc.previousPaneAnySession(_:))),
             .init(id: "focus-left", title: "Focus Pane Left", group: .panes, defaultCombo: k(left, cmdOpt), selector: #selector(wc.focusPaneLeft(_:))),
             .init(id: "focus-right", title: "Focus Pane Right", group: .panes, defaultCombo: k(right, cmdOpt), selector: #selector(wc.focusPaneRight(_:))),
             .init(id: "focus-up", title: "Focus Pane Above", group: .panes, defaultCombo: k(up, cmdOpt), selector: #selector(wc.focusPaneUp(_:))),
@@ -216,6 +216,7 @@ final class ShortcutStore {
             .init(id: "quit", title: "Quit Tex", group: .app, defaultCombo: k("q"), selector: #selector(NSApplication.terminate(_:))),
 
         ]
+        a += tabSlots
         a += [
             // Same bytes as iTerm2's "Natural Text Editing" and Ghostty's macOS defaults.
             .init(id: "word-left", title: "Move Word Left", group: .textEditing, defaultCombo: k(left, .option), text: "\u{1b}b"),

@@ -303,6 +303,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tabsSubmenu(),
             bound("move-tab-up"),
             bound("move-tab-down"),
+            bound("move-tab-previous-session"),
+            bound("move-tab-next-session"),
             .separator(),
             bound("rename-session"),
             bound("refresh-sessions"),
@@ -328,8 +330,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bound("copy-mode"),
         ])
 
-            bound("move-tab-previous-session"),
-            bound("move-tab-next-session"),
         // ⌘+ is a hidden alternate for Bigger, kept only while Bigger has its default ⌘=.
         biggerAlias.isHidden = true
         biggerAlias.allowsKeyEquivalentWhenHidden = true

@@ -382,15 +382,29 @@ final class AppModel {
 
     /// Soft close: the daemon hides the pane and keeps it reopenable for a while.
     func closePane(_ id: String) {
+        // The daemon hides it at once (PROTOCOL.md "Closing and reopening"); drop it here too
+        // so it doesn't show as a pane of its own until the next `sessions` event.
+        if let i = sessions.firstIndex(where: { $0.panes.contains { $0.id == id } }) {
+            sessions[i].panes.removeAll { $0.id == id }
+            // Closing a session's last pane hides the session too.
+            if sessions[i].panes.isEmpty { sessions.remove(at: i) }
+        }
         request(Req.closePane(id)) { [weak self] env, _ in
-            if env.type == "error" { self?.showError(env.message) }
+            guard env.type == "error" else { return }
+            // A texd older than the app doesn't know close_pane: stop the pane instead,
+            // or it would stay listed and come back as a pane of its own.
+            if Self.isUnknownType(env.message) { self?.killPane(id) } else { self?.showError(env.message) }
         }
     }
+
+    /// The daemon's reply to a request type it doesn't know (an older texd).
+    static func isUnknownType(_ message: String?) -> Bool { message?.hasPrefix("unknown type") ?? false }
 
     /// Soft close of a whole session (reopenable with `undoClose`).
     func closeSession(_ id: String) {
         request(Req.closeSession(id)) { [weak self] env, _ in
-            if env.type == "error" { self?.showError(env.message) }
+            guard env.type == "error" else { return }
+            if Self.isUnknownType(env.message) { self?.killSession(id) } else { self?.showError(env.message) }
         }
     }
 

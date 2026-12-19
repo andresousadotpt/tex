@@ -93,4 +93,11 @@ final class UndoCloseTests: XCTestCase {
         XCTAssertEqual(NSDictionary(dictionary: Req.closeSession("s_1")), ["type": "close_session", "session_id": "s_1"])
         XCTAssertEqual(NSDictionary(dictionary: Req.undoClose()), ["type": "undo_close"])
     }
+
+    /// An older texd answers close_pane with "unknown type"; the app then stops the pane.
+    func testUnknownTypeFallback() {
+        XCTAssertTrue(AppModel.isUnknownType("unknown type close_pane"))
+        XCTAssertFalse(AppModel.isUnknownType("no pane p_1"))
+        XCTAssertFalse(AppModel.isUnknownType(nil))
+    }
 }

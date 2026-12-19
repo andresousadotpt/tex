@@ -62,8 +62,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         self.init(window: w)
         w.delegate = self
         build()
-        w.setFrameAutosaveName("TexMainWindow")
-        if !w.setFrameUsingName("TexMainWindow") { w.center() }
+        // TEX_UI_DEMO runs share the user's defaults: keep the default size, never save the frame.
+        if ProcessInfo.processInfo.environment["TEX_UI_DEMO"] != nil {
+            w.center()
+        } else {
+            w.setFrameAutosaveName("TexMainWindow")
+            if !w.setFrameUsingName("TexMainWindow") { w.center() }
+        }
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(reconcile), name: AppModel.sessionsChanged, object: nil)
@@ -406,6 +411,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
             a.addButton(withTitle: "Close Pane")
             a.addButton(withTitle: "Cancel")
             a.buttons[0].hasDestructiveAction = true
+            a.buttons[0].keyEquivalent = "\r" // destructive buttons lose Return; ⏎ confirms, ⎋ cancels
             a.beginSheetModal(for: window) { [weak self] r in
                 if r == .alertFirstButtonReturn { self?.reallyClose(p.id) }
             }
@@ -433,6 +439,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         a.addButton(withTitle: "Close Tab")
         a.addButton(withTitle: "Cancel")
         a.buttons[0].hasDestructiveAction = true
+        a.buttons[0].keyEquivalent = "\r" // destructive buttons lose Return; ⏎ confirms, ⎋ cancels
         a.beginSheetModal(for: window) { r in
             if r == .alertFirstButtonReturn { close() }
         }
@@ -637,6 +644,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         a.addButton(withTitle: "Stop Session")
         a.addButton(withTitle: "Cancel")
         a.buttons[0].hasDestructiveAction = true
+        a.buttons[0].keyEquivalent = "\r" // destructive buttons lose Return; ⏎ confirms, ⎋ cancels
         a.beginSheetModal(for: window) { [weak self] r in
             if r == .alertFirstButtonReturn { self?.willCloseSession(s.id); self?.model.closeSession(s.id) }
         }

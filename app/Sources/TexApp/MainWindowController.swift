@@ -401,47 +401,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         }
     }
 
+    /// Closes without asking, even with a program running: the daemon keeps a closed pane
+    /// alive for 10 minutes, so ⇧⌘T (reopen-closed) brings it back.
     @objc func closePane(_ sender: Any?) {
         guard let p = focusedPane else { return }
-        if p.runsNonShell, let window {
-            let a = NSAlert()
-            a.messageText = "Close “\(p.name ?? p.titleParts.name)”?"
-            let reopen = ShortcutStore.shared.combo("reopen-closed").map { " (\($0.display))" } ?? ""
-            a.informativeText = "A process is still running in this pane. It keeps running for 10 minutes so you can reopen the pane\(reopen); after that it is stopped."
-            a.addButton(withTitle: "Close Pane")
-            a.addButton(withTitle: "Cancel")
-            a.buttons[0].hasDestructiveAction = true
-            a.buttons[0].keyEquivalent = "\r" // destructive buttons lose Return; ⏎ confirms, ⎋ cancels
-            a.beginSheetModal(for: window) { [weak self] r in
-                if r == .alertFirstButtonReturn { self?.reallyClose(p.id) }
-            }
-        } else {
-            reallyClose(p.id)
-        }
+        reallyClose(p.id)
     }
 
-    /// Middle click on a sidebar row: closes the tab, every pane in it. Asks first, like ⌘W,
-    /// when a process is still running in one of them.
+    /// Middle click on a sidebar row: closes the tab, every pane in it. No confirmation,
+    /// like ⌘W: ⇧⌘T reopens it.
     func closeTab(_ panes: [Pane]) {
-        guard !panes.isEmpty else { return }
-        let close = { [weak self] in
-            guard let self else { return }
-            for p in panes {
-                if self.layoutRoot?.contains(p.id) == true || self.floating.contains(p.id) { self.reallyClose(p.id) }
-                else { self.willClosePane(p.id); self.model.closePane(p.id) }
-            }
-        }
-        guard let busy = panes.first(where: \.runsNonShell), let window else { close(); return }
-        let a = NSAlert()
-        a.messageText = "Close “\(busy.name ?? busy.titleParts.name)”?"
-        let reopen = ShortcutStore.shared.combo("reopen-closed").map { " (\($0.display))" } ?? ""
-        a.informativeText = "A process is still running in this tab. It keeps running for 10 minutes so you can reopen the tab\(reopen); after that it is stopped."
-        a.addButton(withTitle: "Close Tab")
-        a.addButton(withTitle: "Cancel")
-        a.buttons[0].hasDestructiveAction = true
-        a.buttons[0].keyEquivalent = "\r" // destructive buttons lose Return; ⏎ confirms, ⎋ cancels
-        a.beginSheetModal(for: window) { r in
-            if r == .alertFirstButtonReturn { close() }
+        for p in panes {
+            if layoutRoot?.contains(p.id) == true || floating.contains(p.id) { reallyClose(p.id) }
+            else { willClosePane(p.id); model.closePane(p.id) }
         }
     }
 

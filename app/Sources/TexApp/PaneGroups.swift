@@ -45,10 +45,12 @@ enum PaneGroups {
     }
 
     /// The `move_panes` request that puts `tab` (its pane ids, layout order) just in front
-    /// of `target` (another tab of the same session; nil = the end). `sessionOrder` is the
-    /// session's pane ids in daemon order. `before` is the target's first pane in session
-    /// order, since that is where its row sits. Nil when the order would not change.
-    static func moveRequest(tab: [String], before target: [String]?, sessionOrder: [String]) -> (ids: [String], before: String?)? {
+    /// of `target` (a tab of the destination session; nil = the end). `sessionOrder` is the
+    /// destination's pane ids in daemon order; `sameSession` says whether the tab is already
+    /// in it. `before` is the target's first pane in session order, since that is where its
+    /// row sits. Nil when nothing would change.
+    static func moveRequest(tab: [String], before target: [String]?, sessionOrder: [String],
+                            sameSession: Bool = true) -> (ids: [String], before: String?)? {
         guard !tab.isEmpty else { return nil }
         let moving = Set(tab)
         var before: String?
@@ -58,7 +60,7 @@ enum PaneGroups {
             guard let first = sessionOrder.first(where: t.contains) else { return nil }
             before = first
         }
-        guard reordered(sessionOrder, id: { $0 }, moving: tab, before: before) != sessionOrder else { return nil }
+        if sameSession, reordered(sessionOrder, id: { $0 }, moving: tab, before: before) == sessionOrder { return nil }
         return (tab, before)
     }
 

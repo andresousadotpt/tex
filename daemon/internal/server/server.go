@@ -544,7 +544,7 @@ func (s *Server) removePaneLocked(p *pane.Pane) {
 	delete(s.panes, p.ID)
 	delete(s.titles, p.ID)
 	for i, ss := range s.sessions {
-		if ss.ID != p.SessionID {
+		if ss.ID != p.SessionID() {
 			continue
 		}
 		for j, q := range ss.Panes {

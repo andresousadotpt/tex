@@ -132,8 +132,8 @@ func (s *Server) closePane(id string) error {
 		s.mu.Unlock()
 		return fmt.Errorf("no pane %q", id)
 	}
-	ss := s.sessionByID(p.SessionID)
-	meta := &Session{ID: p.SessionID}
+	ss := s.sessionByID(p.SessionID())
+	meta := &Session{ID: p.SessionID()}
 	if ss != nil {
 		meta.Name, meta.CreatedAt = ss.Name, ss.CreatedAt
 	}

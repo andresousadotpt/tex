@@ -188,7 +188,7 @@ func (c *Conn) attachedTo(sessionID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, p := range c.attached {
-		if p.SessionID == sessionID {
+		if p.SessionID() == sessionID {
 			return true
 		}
 	}

@@ -172,6 +172,9 @@ final class ShortcutStore {
             // Rex's client.tab.move.backward / .forward (⌃⇧⇞ / ⌃⇧⇟).
             .init(id: "move-tab-up", title: "Move Tab Up", group: .panes, defaultCombo: k(pgUp, [.control, .shift]), selector: #selector(wc.moveTabBackward(_:))),
             .init(id: "move-tab-down", title: "Move Tab Down", group: .panes, defaultCombo: k(pgDn, [.control, .shift]), selector: #selector(wc.moveTabForward(_:))),
+            // Rex's client.tab.move_to_previous_session / _next_session (unbound in Rex too).
+            .init(id: "move-tab-previous-session", title: "Move Tab to Previous Session", group: .panes, defaultCombo: nil, selector: #selector(wc.moveTabToPreviousSession(_:))),
+            .init(id: "move-tab-next-session", title: "Move Tab to Next Session", group: .panes, defaultCombo: nil, selector: #selector(wc.moveTabToNextSession(_:))),
             .init(id: "close-pane", title: "Close Pane", group: .panes, defaultCombo: k("w"), selector: #selector(wc.closePane(_:))),
 
             .init(id: "find", title: "Find…", group: .find, defaultCombo: k("f"), selector: #selector(wc.openFind(_:))),

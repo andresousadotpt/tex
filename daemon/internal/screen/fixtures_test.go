@@ -112,7 +112,7 @@ func buildFixtures(t *testing.T) map[string]any {
 		"requests/new_pane":       proto.Request{Type: "new_pane", ID: id(5), SessionID: "s_7f3a", Cwd: "/Users/me", Cols: 120, Rows: 40},
 		"requests/rename_session": proto.Request{Type: "rename_session", ID: id(6), SessionID: "s_7f3a", Name: "work"},
 		"requests/rename_pane":    proto.Request{Type: "rename_pane", ID: id(19), PaneID: "p_91c2", Name: "server"},
-		"requests/move_panes":     proto.Request{Type: "move_panes", ID: id(23), PaneIDs: []string{"p_04ab", "p_5d10"}, BeforePaneID: "p_91c2"},
+		"requests/move_panes":     proto.Request{Type: "move_panes", ID: id(23), PaneIDs: []string{"p_04ab", "p_5d10"}, SessionID: "s_7f3a", BeforePaneID: "p_91c2"},
 		"requests/kill_pane":      proto.Request{Type: "kill_pane", ID: id(7), PaneID: "p_04ab"},
 		"requests/kill_session":   proto.Request{Type: "kill_session", ID: id(8), SessionID: "s_7f3a"},
 		"requests/attach":         proto.Request{Type: "attach", ID: id(9), PaneID: "p_91c2", Cols: 120, Rows: 40},

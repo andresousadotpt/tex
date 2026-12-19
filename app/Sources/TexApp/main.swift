@@ -10,6 +10,8 @@ if let refusal = SpawnGuard.launchRefusal(env: ProcessInfo.processInfo.environme
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel.shared
     private var windows: [MainWindowController] = []
+    /// Every open main window (a tab moved between sessions updates each one's layouts).
+    var mainWindows: [MainWindowController] { windows }
     private(set) var statusController: StatusMenuController?
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -301,6 +303,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bound("copy-mode"),
         ])
 
+            bound("move-tab-previous-session"),
+            bound("move-tab-next-session"),
         // ⌘+ is a hidden alternate for Bigger, kept only while Bigger has its default ⌘=.
         biggerAlias.isHidden = true
         biggerAlias.allowsKeyEquivalentWhenHidden = true

@@ -10,8 +10,9 @@ struct SidebarActions {
     var killPane: (String) -> Void
     /// Middle click on a row: closes the tab (every pane in it).
     var closeTab: ([Pane]) -> Void
-    /// Drag a tab: (its pane ids, the tab it lands in front of or nil = the end, session id).
-    var moveTab: ([String], [String]?, String) -> Void
+    /// Drag a tab: (its pane ids, the tab it lands in front of or nil = the end,
+    /// its session, the session it goes to).
+    var moveTab: ([String], [String]?, String, String) -> Void
     var newPaneIn: (String) -> Void
     var renameSession: (Session) -> Void
     var renamePane: (Pane) -> Void
@@ -56,7 +57,7 @@ struct SidebarView: View {
                         let allTabs = PaneGroups.rows(s.panes, groups: groups).map { $0.panes.map(\.id) }
                         sessionHeader(s, first: s.id == rows.first?.session.id)
                             .onDrop(of: [.text], delegate: TabDropDelegate(
-                                sessionID: s.id, allTabs: allTabs, tab: allTabs.first ?? [], next: allTabs.first, headerDrop: true,
+                                sessionID: s.id, tabOf: tabOf, tab: allTabs.first ?? [], next: allTabs.first, headerDrop: true,
                                 dragging: $dragging, target: $dropTarget, move: actions.moveTab))
                         let badges = slotBadges(s)
                         ForEach(PaneGroups.rows(row.panes, groups: groups)) { r in
@@ -77,7 +78,7 @@ struct SidebarView: View {
                                         return NSItemProvider(object: p.id as NSString)
                                     }
                                     .onDrop(of: [.text], delegate: TabDropDelegate(
-                                        sessionID: s.id, allTabs: allTabs, tab: ids, next: next, headerDrop: false,
+                                        sessionID: s.id, tabOf: tabOf, tab: ids, next: next, headerDrop: false,
                                         dragging: $dragging, target: $dropTarget, move: actions.moveTab))
                                     .contextMenu {
                                         Button("Show") { actions.select(p.id) }
@@ -166,6 +167,14 @@ struct SidebarView: View {
         .help(help)
     }
 
+    /// The tab (session id, pane ids in layout order) that holds pane `id`, over every
+    /// session, as the sidebar shows it right now.
+    private func tabOf(_ id: String) -> (String, [String])? {
+        guard let s = model.sessions.first(where: { $0.panes.contains { $0.id == id } }) else { return nil }
+        let row = PaneGroups.rows(s.panes, groups: ui.paneGroups[s.id] ?? []).first { $0.panes.contains { $0.id == id } }
+        return row.map { (s.id, $0.panes.map(\.id)) }
+    }
+
     /// ⌘ held: the ⌘1…⌘9 badge for each tab of the current session, by row id. Counted over
     /// all of the session's tabs, so a sidebar filter doesn't renumber them.
     private func slotBadges(_ s: Session) -> [String: String] {
@@ -246,16 +255,17 @@ private struct DropLine: View {
 }
 
 /// Drops on a tab row (upper half = in front of it, lower half = after it) or on a
-/// session header (in front of its first tab). Tabs reorder inside their own session only,
-/// as the daemon's `move_panes` does.
+/// session header (in front of its first tab). A tab dropped in another session moves
+/// there (the daemon's `move_panes` with `session_id`).
 ///
 /// SwiftUI tells nobody when a drag is cancelled, so `dragging` can be stale. It only
-/// drives the hover feedback; the drop itself moves the tab named by the dragged pane id,
-/// and only if that pane is in this session.
+/// drives the hover feedback; the drop itself moves the tab that holds the dragged pane id,
+/// looked up when it lands.
 private struct TabDropDelegate: DropDelegate {
+    /// The session this row or header belongs to: where the tab goes.
     let sessionID: String
-    /// Every tab of the session (pane ids), in sidebar order.
-    let allTabs: [[String]]
+    /// The tab (session, pane ids) that holds a pane, over every session.
+    let tabOf: (String) -> (String, [String])?
     /// This row's tab (for a header: the session's first tab).
     let tab: [String]
     /// The tab after this row in the session, nil for the last.
@@ -263,14 +273,14 @@ private struct TabDropDelegate: DropDelegate {
     let headerDrop: Bool
     @Binding var dragging: TabDrag?
     @Binding var target: TabDropTarget?
-    let move: ([String], [String]?, String) -> Void
+    let move: ([String], [String]?, String, String) -> Void
 
     /// PaneRow's height including its padding.
     private static let rowHeight: CGFloat = 30
 
     private func above(_ info: DropInfo) -> Bool { headerDrop || info.location.y < Self.rowHeight / 2 }
 
-    func validateDrop(info: DropInfo) -> Bool { dragging?.sessionID == sessionID && !tab.isEmpty }
+    func validateDrop(info: DropInfo) -> Bool { dragging != nil && !tab.isEmpty }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         guard validateDrop(info: info) else { return DropProposal(operation: .forbidden) }
@@ -288,12 +298,12 @@ private struct TabDropDelegate: DropDelegate {
         dragging = nil
         target = nil
         guard let provider = info.itemProviders(for: [.text]).first else { return false }
-        let tabs = allTabs, sid = sessionID, move = move
+        let tabOf = tabOf, dst = sessionID, move = move
         _ = provider.loadObject(ofClass: NSString.self) { obj, _ in
             guard let id = obj as? String else { return }
             DispatchQueue.main.async {
-                guard let moving = tabs.first(where: { $0.contains(id) }) else { return }
-                move(moving, before, sid)
+                guard let t = tabOf(id), t.1 != before else { return }
+                move(t.1, before, t.0, dst)
             }
         }
         return true

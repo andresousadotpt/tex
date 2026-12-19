@@ -112,6 +112,22 @@ final class PaneGroupsTests: XCTestCase {
                        [["d"], ["c", "a"], ["b"]])
     }
 
+    func testMoveRequestToAnotherSession() {
+        // Into session x y: the target's first pane, or the end; never a no-op.
+        XCTAssertEqual(PaneGroups.moveRequest(tab: ["a"], before: ["x"], sessionOrder: ["x", "y"], sameSession: false)?.before, "x")
+        let end = PaneGroups.moveRequest(tab: ["b", "a"], before: nil, sessionOrder: ["x", "y"], sameSession: false)
+        XCTAssertEqual(end?.ids, ["b", "a"])
+        XCTAssertNil(end?.before)
+    }
+
+    func testLayoutCopyIsIndependent() {
+        let root = LayoutNode(pane: "a")
+        root.split("a", with: "b", vertical: true)
+        let c = root.copy()
+        _ = root.pruned(keeping: ["a"])
+        XCTAssertEqual(c.leaves, ["a", "b"])
+    }
+
     func testNeighbourTarget() {
         let tabs = [["a"], ["b"], ["c"]]
         XCTAssertNil(PaneGroups.neighbourTarget(tabs, index: 0, by: -1))
@@ -126,5 +142,7 @@ final class PaneGroupsTests: XCTestCase {
                        ["type": "move_panes", "pane_ids": ["p_1", "p_2"], "before_pane_id": "p_3"])
         XCTAssertEqual(NSDictionary(dictionary: Req.movePanes(["p_1"], before: nil)),
                        ["type": "move_panes", "pane_ids": ["p_1"]])
+        XCTAssertEqual(NSDictionary(dictionary: Req.movePanes(["p_1"], to: "s_2", before: nil)),
+                       ["type": "move_panes", "pane_ids": ["p_1"], "session_id": "s_2"])
     }
 }

@@ -8,8 +8,9 @@ the root `AGENTS.md` and doesn't repeat it.
   tab into panes.
 - **Tab**: one sidebar row, either a lone pane or every pane of a split layout
   (`PaneGroups.Row`). ⌘T opens a new tab; ⌃⇥/⌃⇧⇥ step through tabs, never
-  through the panes of a split. Dragging a row in the sidebar, or ⌃⇧⇞/⌃⇧⇟, reorders tabs
-  inside their session; the daemon owns the order (`move_panes`, `PaneGroups.moveRequest`).
+  through the panes of a split. Dragging a row in the sidebar, or ⌃⇧⇞/⌃⇧⇟, reorders tabs;
+  dropping one in another session moves it there. The daemon owns the order and each
+  pane's session (`move_panes`); a split tab's layout is carried over in `TabMove.swift`.
   Use these words in UI text and comments. Code names and
   shortcut ids (`new-pane`, `next-pane-all`) keep "pane" so saved overrides still work.
 

@@ -111,3 +111,74 @@ func TestMovedOrderIsRestored(t *testing.T) {
 		t.Fatalf("restored order %v", got)
 	}
 }
+
+func TestMovePanesBetweenSessions(t *testing.T) {
+	socket, _ := startDaemonCfg(t, time.Minute, 0)
+	c := dial(t, socket)
+	defer c.Close()
+	src := newSess(t, c, "src")
+	a := src.Panes[0].ID
+	b := newPaneIn(t, c, src.ID).ID
+	cc := newPaneIn(t, c, src.ID).ID
+	dst := newSess(t, c, "dst")
+	x := dst.Panes[0].ID
+
+	move := func(ids []string, to, before string) error {
+		return c.Call(&proto.Request{Type: "move_panes", PaneIDs: ids, SessionID: to, BeforePaneID: before}, nil)
+	}
+	sessionOf := func(id string) string {
+		t.Helper()
+		sessions, err := c.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range sessions {
+			for _, p := range s.Panes {
+				if p.ID == id {
+					return p.SessionID
+				}
+			}
+		}
+		return ""
+	}
+
+	// A split tab (two panes) goes in front of x, in the order given.
+	if err := move([]string{cc, a}, dst.ID, x); err != nil {
+		t.Fatal(err)
+	}
+	got := listedPanes(t, c)
+	if !reflect.DeepEqual(got[src.ID], []string{b}) || !reflect.DeepEqual(got[dst.ID], []string{cc, a, x}) {
+		t.Fatalf("after move: %v", got)
+	}
+	if sessionOf(a) != dst.ID || sessionOf(cc) != dst.ID {
+		t.Fatal("moved panes still report their old session")
+	}
+	// before_pane_id must be in the destination.
+	if err := move([]string{b}, dst.ID, b); err == nil {
+		t.Fatal("before in the source session was accepted")
+	}
+	if err := move([]string{b}, "s_nope", ""); err == nil || !strings.Contains(err.Error(), "no session") {
+		t.Fatalf("unknown destination: %v", err)
+	}
+	// Moving a session's last pane away removes that session.
+	if err := move([]string{b}, dst.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	got = listedPanes(t, c)
+	if _, ok := got[src.ID]; ok {
+		t.Fatalf("emptied session still listed: %v", got)
+	}
+	if !reflect.DeepEqual(got[dst.ID], []string{cc, a, x, b}) {
+		t.Fatalf("destination order %v", got[dst.ID])
+	}
+	// A moved pane closed and reopened comes back in its new session.
+	if err := c.Call(&proto.Request{Type: "close_pane", PaneID: a}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if pc, _ := undo(t, c); pc == nil || pc.Pane.SessionID != dst.ID {
+		t.Fatalf("reopened %+v", pc)
+	}
+	if got := listedPanes(t, c)[dst.ID]; !reflect.DeepEqual(got, []string{cc, a, x, b}) {
+		t.Fatalf("after undo %v", got)
+	}
+}

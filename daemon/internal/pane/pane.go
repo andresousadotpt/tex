@@ -82,7 +82,6 @@ type sub struct {
 // Pane is a running (or exited) program in a pty.
 type Pane struct {
 	ID        string
-	SessionID string
 	Command   []string
 	CreatedAt time.Time
 
@@ -115,6 +114,7 @@ type Pane struct {
 	findQuery    string
 	oscTitle     string
 	name         string // user-given name (rename_pane); "" = none
+	sessionID    string // session it is listed in; guarded by mu (see SessionID)
 	oscCwd       string
 	bellCount    int
 	cols, rows   int
@@ -206,7 +206,7 @@ func newPane(cfg Config) (*Pane, error) {
 	}
 	p := &Pane{
 		ID:           cfg.ID,
-		SessionID:    cfg.SessionID,
+		sessionID:    cfg.SessionID,
 		Command:      append([]string(nil), cfg.Command...),
 		CreatedAt:    time.Now().UTC(),
 		name:         cfg.Name,
@@ -912,6 +912,22 @@ func (p *Pane) PID() int { return p.pid }
 // ---- listing ----
 
 // SetName sets the user-given name; "" clears it.
+// SessionID is the session the pane is listed in. It changes when the pane is
+// moved to another session (move_panes); the program keeps the TEX_SESSION it
+// started with.
+func (p *Pane) SessionID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sessionID
+}
+
+// SetSessionID records that the pane now belongs to session id.
+func (p *Pane) SetSessionID(id string) {
+	p.mu.Lock()
+	p.sessionID = id
+	p.mu.Unlock()
+}
+
 func (p *Pane) SetName(name string) {
 	p.mu.Lock()
 	p.name = name
@@ -929,7 +945,7 @@ func (p *Pane) Info() proto.Pane {
 	}
 	info := proto.Pane{
 		ID:           p.ID,
-		SessionID:    p.SessionID,
+		SessionID:    p.sessionID,
 		Title:        title,
 		Name:         p.name,
 		Cwd:          cwd,

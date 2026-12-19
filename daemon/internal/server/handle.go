@@ -136,7 +136,7 @@ func (s *Server) dispatch(c *Conn, r *proto.Request) {
 		c.reply(ok(r.ID))
 
 	case "move_panes":
-		if err := s.movePanes(r.PaneIDs, r.BeforePaneID); err != nil {
+		if err := s.movePanes(r.PaneIDs, r.SessionID, r.BeforePaneID); err != nil {
 			fail(err)
 			return
 		}

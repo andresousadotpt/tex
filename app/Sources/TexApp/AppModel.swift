@@ -467,14 +467,24 @@ final class AppModel {
         request(Req.renamePane(id, name: name))
     }
 
-    /// Moves a tab (`ids`: its panes) just before pane `before` (nil = the end of its
-    /// session). The list is reordered at once so the sidebar doesn't jump back while the
-    /// daemon's `sessions` event is on its way.
-    func movePanes(_ ids: [String], before: String?) {
+    /// Moves a tab (`ids`: its panes) just before pane `before` (nil = the end) of session
+    /// `to` (nil = its own session). The list changes at once, so the sidebar doesn't jump
+    /// back while the daemon's `sessions` event is on its way.
+    func movePanes(_ ids: [String], to: String? = nil, before: String?) {
         guard isConnected, let first = ids.first,
               let si = sessions.firstIndex(where: { $0.panes.contains { $0.id == first } }) else { return }
-        sessions[si].panes = PaneGroups.reordered(sessions[si].panes, id: \.id, moving: ids, before: before)
-        request(Req.movePanes(ids, before: before))
+        let moving = Set(ids)
+        if let to, to != sessions[si].id, let di = sessions.firstIndex(where: { $0.id == to }) {
+            var panes = sessions[si].panes.filter { moving.contains($0.id) }
+            for i in panes.indices { panes[i].sessionID = to }
+            sessions[si].panes.removeAll { moving.contains($0.id) }
+            sessions[di].panes = PaneGroups.reordered(sessions[di].panes + panes, id: \.id, moving: ids, before: before)
+            if sessions[si].panes.isEmpty { sessions.remove(at: si) }
+        } else {
+            sessions[si].panes = PaneGroups.reordered(sessions[si].panes, id: \.id, moving: ids, before: before)
+        }
+        request(Req.movePanes(ids, to: to, before: before))
+        NotificationCenter.default.post(name: AppModel.sessionsChanged, object: nil)
     }
 
     func startDaemon() {

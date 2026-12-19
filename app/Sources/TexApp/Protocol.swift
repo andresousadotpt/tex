@@ -338,9 +338,11 @@ enum Req {
     static func undoClose() -> Msg { ["type": "undo_close"] }
     static func renameSession(_ s: String, name: String) -> Msg { ["type": "rename_session", "session_id": s, "name": name] }
     static func renamePane(_ p: String, name: String) -> Msg { ["type": "rename_pane", "pane_id": p, "name": name] }
-    /// Reorders a session's panes: `ids` go, in that order, just before `before` (nil = the end).
-    static func movePanes(_ ids: [String], before: String?) -> Msg {
+    /// Moves a tab's panes: `ids` go, in that order, just before `before` (nil = the end) of
+    /// session `to` (nil = the session they are in).
+    static func movePanes(_ ids: [String], to session: String? = nil, before: String?) -> Msg {
         var o: Msg = ["type": "move_panes", "pane_ids": ids]
+        if let session { o["session_id"] = session }
         if let before { o["before_pane_id"] = before }
         return o
     }

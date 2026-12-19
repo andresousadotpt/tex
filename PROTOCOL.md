@@ -89,7 +89,7 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
 | `new_pane` | `session_id`, `cwd?`, `command?`, `cols?`, `rows?` | `{"type":"pane_created","pane":Pane}` |
 | `rename_session` | `session_id`, `name` | `{"type":"ok"}` |
 | `rename_pane` | `pane_id`, `name?` (`""` or absent clears it) | `{"type":"ok"}` |
-| `move_panes` | `pane_ids` (one or more, all in one session, in their new order), `before_pane_id?` (a pane of that session, not in `pane_ids`; absent = the end) | `{"type":"ok"}`; a `sessions` event follows if the order changed. See "Tab order" |
+| `move_panes` | `pane_ids` (one or more, all in one session, in their new order), `session_id?` (the session they go to; absent = the one they are in), `before_pane_id?` (a pane of that session, not in `pane_ids`; absent = the end) | `{"type":"ok"}`; a `sessions` event follows if anything changed. See "Tab order" |
 | `kill_pane` | `pane_id` | `{"type":"ok"}` (SIGHUP to the process group, then removes the pane) |
 | `kill_session` | `session_id` | `{"type":"ok"}` |
 | `close_pane` | `pane_id` | `{"type":"ok"}` (hides the pane; it can be reopened with `undo_close`, see "Closing and reopening") |
@@ -242,7 +242,13 @@ FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
   that order.
 - `move_panes` takes `pane_ids` out of the order and puts them back together, in the
   order given, just before `before_pane_id`, or at the end. A client moves a split tab by
-  passing all its panes. Panes never move between sessions.
+  passing all its panes.
+- With a `session_id` other than their own, the panes move to that session. They keep
+  their ids, programs, screens and scrollback, attached clients stay attached, and
+  `session_id` in their `Pane` objects changes. A session whose last panes moved away is
+  removed, as when its last pane is killed. A program that is already running keeps the
+  `TEX_SESSION` it started with. Split layouts are the clients' own: a client moving a
+  split tab carries its layout over itself.
 - The order is saved with the sessions and survives a restart of texd (both a restore
   from `state.json` and an in-place restart).
 
@@ -367,7 +373,7 @@ sides in the same change.
 ## Environment given to each pane
 
 `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=tex`,
-`TEX_SOCKET=<socket path>`, `TEX_PANE=<pane id>`, `TEX_SESSION=<session id>`,
+`TEX_SOCKET=<socket path>`, `TEX_PANE=<pane id>`, `TEX_SESSION=<session id>` (the session it started in; `move_panes` doesn't change it),
 `TEX_CLI=<absolute path of the daemon's own tex binary>` (for agent hooks; never look `tex`
 up on `PATH`, which can be TeX), plus the
 daemon's own environment (which it captured from the login shell at startup with

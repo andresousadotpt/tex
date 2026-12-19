@@ -1,6 +1,7 @@
 {
   "type": "move_panes",
   "id": 23,
+  "session_id": "s_7f3a",
   "pane_ids": [
     "p_04ab",
     "p_5d10"

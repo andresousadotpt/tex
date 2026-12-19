@@ -102,7 +102,7 @@ func adoptCopy(t *testing.T, old *Pane, st HandoffState) *Pane {
 	adoptWait = func(int) func() int { return func() int { select {} } }
 	defer func() { adoptWait = prev }()
 	np, err := Adopt(Config{
-		ID: old.ID, SessionID: old.SessionID, Command: old.Command,
+		ID: old.ID, SessionID: old.SessionID(), Command: old.Command,
 		Theme: screen.DefaultTheme(), CreatedAt: old.CreatedAt,
 	}, st)
 	if err != nil {

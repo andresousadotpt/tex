@@ -529,14 +529,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         return PaneGroups.rows(s.panes, groups: ui.paneGroups[sid] ?? [])
     }
 
-    /// Drag in the sidebar: puts `tab` (its pane ids) just in front of `target` (nil = the
-    /// end of the session). The daemon owns the order, so every window and the CLI agree.
-    func moveTab(_ tab: [String], before target: [String]?, in sessionID: String) {
-        guard let s = model.session(sessionID),
-              let r = PaneGroups.moveRequest(tab: tab, before: target, sessionOrder: s.panes.map(\.id)) else { return }
-        model.movePanes(r.ids, before: r.before)
-    }
-
     /// ⌃⇧⇞ / ⌃⇧⇟: move the current tab one place up or down, like Rex's
     /// `client.tab.move.backward` / `.forward`. It stops at either end.
     @objc func moveTabBackward(_ sender: Any?) { stepTab(-1) }
@@ -547,7 +539,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         let tabs = currentTabs.map { $0.panes.map(\.id) }
         guard let i = tabs.firstIndex(where: { $0.contains(focused) }),
               let target = PaneGroups.neighbourTarget(tabs, index: i, by: d) else { NSSound.beep(); return }
-        moveTab(tabs[i], before: target, in: sid)
+        moveTab(tabs[i], before: target, from: sid, to: sid)
     }
 
     /// ⌘1…⌘9: the Nth tab of the current session (⌘9 the last), like Rex's `client.tab.goto`.
@@ -845,7 +837,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
                 if self.layoutRoot?.contains(id) == true { self.reallyClose(id) } else { self.willClosePane(id); self.model.closePane(id) }
             },
             closeTab: { [weak self] panes in self?.closeTab(panes) },
-            moveTab: { [weak self] tab, target, sid in self?.moveTab(tab, before: target, in: sid) },
+            moveTab: { [weak self] tab, target, src, dst in self?.moveTab(tab, before: target, from: src, to: dst) },
             newPaneIn: { [weak self] sid in
                 guard let self else { return }
                 if let s = self.model.session(sid) { self.show(session: s.id) }

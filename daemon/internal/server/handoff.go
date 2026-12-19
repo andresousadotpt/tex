@@ -226,7 +226,7 @@ func (s *Server) handOver(binary string, ln *Listener) error {
 	sessionPanes := map[string][]*frozenPane{}
 	for _, ss := range s.sessions {
 		for _, p := range ss.Panes {
-			fp := &frozenPane{p: p, hp: handoffPane{ID: p.ID, SessionID: p.SessionID, Command: p.Command, CreatedAt: p.CreatedAt}}
+			fp := &frozenPane{p: p, hp: handoffPane{ID: p.ID, SessionID: p.SessionID(), Command: p.Command, CreatedAt: p.CreatedAt}}
 			frozen = append(frozen, fp)
 			sessionPanes[ss.ID] = append(sessionPanes[ss.ID], fp)
 		}
@@ -240,7 +240,7 @@ func (s *Server) handOver(binary string, ln *Listener) error {
 		}
 		closedRefs = append(closedRefs, closedRef{it, rem})
 		for _, p := range it.panes() {
-			fp := &frozenPane{p: p, hp: handoffPane{ID: p.ID, SessionID: p.SessionID, Command: p.Command, CreatedAt: p.CreatedAt}}
+			fp := &frozenPane{p: p, hp: handoffPane{ID: p.ID, SessionID: p.SessionID(), Command: p.Command, CreatedAt: p.CreatedAt}}
 			frozen = append(frozen, fp)
 			closedPanes[it] = append(closedPanes[it], fp)
 		}

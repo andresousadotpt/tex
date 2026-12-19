@@ -42,16 +42,19 @@ struct SidebarView: View {
                     ForEach(rows, id: \.session.id) { row in
                         let s = row.session
                         sessionHeader(s, first: s.id == rows.first?.session.id)
-                        ForEach(row.panes) { p in
-                            PaneRow(model: model, pane: p, selected: p.id == ui.focusedPaneID)
-                                .contentShape(Rectangle())
-                                .onTapGesture { actions.select(p.id) }
-                                .contextMenu {
-                                    Button("Show") { actions.select(p.id) }
-                                    Button("New Pane in “\(s.name)”") { actions.newPaneIn(s.id) }
-                                    Divider()
-                                    Button(p.isRunning ? "Stop Pane" : "Remove Pane") { actions.killPane(p.id) }
-                                }
+                        ForEach(PaneGroups.rows(row.panes, groups: ui.paneGroups[s.id] ?? [])) { r in
+                            if let p = PaneGroups.representative(r, focused: ui.focusedPaneID) {
+                                PaneRow(model: model, pane: p, count: r.panes.count,
+                                        selected: r.panes.contains { $0.id == ui.focusedPaneID })
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { actions.select(p.id) }
+                                    .contextMenu {
+                                        Button("Show") { actions.select(p.id) }
+                                        Button("New Pane in “\(s.name)”") { actions.newPaneIn(s.id) }
+                                        Divider()
+                                        Button(p.isRunning ? "Stop Pane" : "Remove Pane") { actions.killPane(p.id) }
+                                    }
+                            }
                         }
                     }
                 }
@@ -185,6 +188,8 @@ struct SidebarView: View {
 struct PaneRow: View {
     let model: AppModel
     let pane: Pane
+    /// Panes in this row: more than one for a split group.
+    var count = 1
     let selected: Bool
 
     var body: some View {
@@ -196,6 +201,14 @@ struct PaneRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
+            if count > 1 {
+                HStack(spacing: 2) {
+                    Image(systemName: "rectangle.split.2x1").font(.system(size: 9))
+                    Text(verbatim: "\(count)").font(.system(size: 10.5))
+                }
+                .foregroundStyle(Color.texFaint)
+                .help("\(count) panes in this split")
+            }
             status
         }
         .padding(.leading, 7)

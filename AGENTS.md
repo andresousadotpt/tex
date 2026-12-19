@@ -37,7 +37,7 @@ Run what applies to your change, from the repo root:
 | End to end | `make e2e` (needs `build/tex`) |
 | App build | `swift build --package-path app` |
 | App tests | `swift test --package-path app` |
-| App bundle | `make app` (writes `build/Tex.app`) |
+| App bundle | `make app-bundle` (writes `build/Tex.app`). Never `make app`: it stops the live texd. |
 | Shell scripts | `shellcheck scripts/dev/*.sh scripts/ci/*.sh app/scripts/*.sh` |
 
 - Run Go through `make -C daemon …`. Plain `go test` fails because it lacks the libghostty

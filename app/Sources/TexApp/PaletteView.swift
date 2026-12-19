@@ -16,18 +16,19 @@ enum PaletteAction: CaseIterable {
         case .rename: return "Rename session…"
         }
     }
-    var shortcut: String {
+    var shortcutID: String {
         switch self {
-        case .newPane: return "⌘T"
-        case .splitRight: return "⌘D"
-        case .splitDown: return "⌘⇧D"
-        case .closePane: return "⌘W"
-        case .detach: return "⌘⇧W"
-        case .toggleSidebar: return "⌃⌘S"
-        case .openFolder: return "⌘O"
-        case .rename: return ""
+        case .newPane: return "new-pane"
+        case .splitRight: return "split-right"
+        case .splitDown: return "split-down"
+        case .closePane: return "close-pane"
+        case .detach: return "detach-window"
+        case .toggleSidebar: return "toggle-sidebar"
+        case .openFolder: return "open-folder"
+        case .rename: return "rename-session"
         }
     }
+    var shortcut: String { ShortcutStore.shared.combo(shortcutID)?.display ?? "" }
     var symbol: String {
         switch self {
         case .newPane: return "plus.rectangle"

@@ -1,47 +1,778 @@
 import AppKit
 import SwiftUI
 
-/// Minimal Settings window (⌘,): General options.
-final class SettingsWindowController: NSWindowController {
+/// Settings window (⌘,): texd, General, Terminal, Shortcuts. Follows design/tex-v2-0{6,7,8}-settings-*.png.
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
     convenience init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 230),
-                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                         backing: .buffered, defer: false)
         w.title = "Settings"
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        w.isMovableByWindowBackground = true
+        w.backgroundColor = Theme.windowBG
         w.appearance = NSAppearance(named: .darkAqua)
         w.isReleasedWhenClosed = false
+        w.minSize = NSSize(width: 760, height: 460)
         w.contentView = NSHostingView(rootView: SettingsView())
         w.center()
+        w.setFrameAutosaveName("TexSettings")
         self.init(window: w)
+        w.delegate = self
     }
 
-    func present() {
+    func present(page: SettingsPage? = nil) {
+        if let page {
+            SettingsPage.pending = page // read on first appearance, before the view observes
+            NotificationCenter.default.post(name: SettingsPage.show, object: page)
+        }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
+
+    func windowWillClose(_ n: Notification) { KeyRecorder.shared.stop() }
 }
 
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case texd, general, terminal, shortcuts
+    static let show = Notification.Name("TexSettingsShowPage")
+    static var pending: SettingsPage?
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .texd: return "texd"
+        case .general: return "General"
+        case .terminal: return "Terminal"
+        case .shortcuts: return "Shortcuts"
+        }
+    }
+
+    /// Words the sidebar search matches, besides the title.
+    var keywords: [String] {
+        switch self {
+        case .texd: return ["daemon", "server", "socket", "log", "stop", "restart", "pid", "engine", "panes"]
+        case .general: return ["menu bar", "status"]
+        case .terminal: return ["font", "size", "cursor", "blink", "option", "meta", "alt", "keyboard", "text editing", "word"]
+        case .shortcuts: return ["keys", "keyboard", "bindings", "hotkeys"] + ShortcutStore.shared.actions.map(\.title)
+        }
+    }
+
+    func matches(_ q: String) -> Bool {
+        let q = q.trimmingCharacters(in: .whitespaces).lowercased()
+        if q.isEmpty { return true }
+        return ([title] + keywords).contains { $0.lowercased().contains(q) }
+    }
+}
+
+// MARK: - palette
+
+private extension Color {
+    static let texGroup = Color(NSColor(hex: "#15171B")!)
+    static let texDivider = Color(NSColor(hex: "#1F2227")!)
+    static let texControl = Color(NSColor(hex: "#262930")!)
+    static let texField = Color(NSColor(hex: "#1E2026")!)
+    static let texSecondary = Color(NSColor(hex: "#8A90A0")!)
+}
+
+// MARK: - root
+
 struct SettingsView: View {
-    @AppStorage("showMenuBar") private var showMenuBar = true
-    @State private var fontSize = Double(TerminalFonts.shared.size)
+    @State private var page: SettingsPage = .texd
+    @State private var search = ""
+
+    private var visiblePages: [SettingsPage] { SettingsPage.allCases.filter { $0.matches(search) } }
 
     var body: some View {
-        Form {
-            Section("General") {
-                Toggle("Show in menu bar", isOn: $showMenuBar)
-                    .onChange(of: showMenuBar) { (NSApp.delegate as? AppDelegate)?.updateStatusItem() }
-                Stepper(value: $fontSize, in: 8...32, step: 1) {
-                    Text(verbatim: "Terminal font size: \(Int(fontSize)) pt")
+        HStack(spacing: 0) {
+            SettingsSidebar(page: $page, search: $search, pages: visiblePages)
+                .frame(width: 212)
+            content
+                .padding([.top, .bottom, .trailing], 8)
+        }
+        .background(Color.texWindow)
+        .ignoresSafeArea()
+        .frame(minWidth: 760, minHeight: 460)
+        .onChange(of: search) {
+            if let first = visiblePages.first, !visiblePages.contains(page) { page = first }
+        }
+        .onAppear { if let p = SettingsPage.pending { page = p } }
+        .onReceive(NotificationCenter.default.publisher(for: SettingsPage.show)) { n in
+            if let p = n.object as? SettingsPage { search = ""; page = p }
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(page.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.texPrimary)
+                Spacer()
+                if page == .shortcuts { RestoreDefaultsButton() }
+            }
+            .padding(.horizontal, 24)
+            .frame(height: 47)
+            Rectangle().fill(Color(NSColor(hex: "#1C1F24")!)).frame(height: 1)
+            ScrollView {
+                Group {
+                    switch page {
+                    case .texd: TexdPage()
+                    case .general: GeneralPage()
+                    case .terminal: TerminalPage()
+                    case .shortcuts: ShortcutsPage()
+                    }
                 }
-                .onChange(of: fontSize) { TerminalFonts.shared.setSize(CGFloat(fontSize)) }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 440)
+        .background(Color.texCard)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).strokeBorder(Color.texBorder))
+    }
+}
+
+// MARK: - sidebar
+
+private struct SettingsSidebar: View {
+    @Binding var page: SettingsPage
+    @Binding var search: String
+    let pages: [SettingsPage]
+    private let model = AppModel.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Spacer().frame(height: 44) // traffic lights
+            SearchField(placeholder: "Search settings", text: $search)
+                .padding(.bottom, 10)
+            if pages.contains(.texd) {
+                texdRow
+                Rectangle().fill(Color(NSColor(hex: "#23262C")!)).frame(height: 1)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+            }
+            ForEach(pages.filter { $0 != .texd }) { p in
+                SidebarRow(selected: page == p, action: { page = p }) {
+                    PageIcon(page: p, size: 18)
+                    Text(p.title).font(.system(size: 12.5, weight: page == p ? .semibold : .regular))
+                        .foregroundStyle(page == p ? Color.texBright : Color.texRow)
+                    Spacer()
+                }
+                .frame(height: 30)
+            }
+            if pages.isEmpty {
+                Text("No results").font(.system(size: 12)).foregroundStyle(Color.texMuted).padding(.leading, 10)
+            }
+            Spacer()
+            Text("Tex \(appVersion)").font(.system(size: 11)).foregroundStyle(Color.texFaint)
+                .padding(.leading, 10).padding(.bottom, 14)
+        }
+        .padding(.horizontal, 10)
+    }
+
+    private var texdRow: some View {
+        SidebarRow(selected: page == .texd, action: { page = .texd }) {
+            PageIcon(page: .texd, size: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("texd").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Color.texPrimary)
+                Text(healthText).font(.system(size: 11)).foregroundStyle(Color.texMuted)
+            }
+            Spacer()
+            Circle().fill(healthColor).frame(width: 6, height: 6).padding(.trailing, 6)
+        }
+        .frame(height: 40)
+    }
+
+    private var healthText: String {
+        switch model.health {
+        case .running: return "Running"
+        case .notRunning: return "Stopped"
+        case .reconnecting: return "Connecting…"
+        }
+    }
+    private var healthColor: Color {
+        switch model.health {
+        case .running: return .texGreen
+        case .notRunning: return .texRed
+        case .reconnecting: return .texAccent
+        }
+    }
+}
+
+var appVersion: String {
+    (Bundle.main.infoDictionary?["TexVersion"] ?? Bundle.main.infoDictionary?["CFBundleShortVersionString"]) as? String ?? "0.1.0-dev"
+}
+
+private struct SidebarRow<Content: View>: View {
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) { content }
+                .padding(.horizontal, 8)
+                .frame(maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.texRowSelected : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct PageIcon: View {
+    let page: SettingsPage
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.27)
+                .fill(Color(NSColor(hex: page == .texd ? "#22252B" : "#2A2D35")!))
+            switch page {
+            case .texd:
+                Image(nsImage: Logo.mark).resizable().scaledToFit().frame(height: size * 0.75)
+            case .general:
+                Image(systemName: "gearshape").font(.system(size: size * 0.6)).foregroundStyle(Color(NSColor(hex: "#A0A6B4")!))
+            case .terminal:
+                Text(">_").font(.custom("JetBrains Mono", size: size * 0.45).bold()).foregroundStyle(Color(NSColor(hex: "#A0A6B4")!))
+            case .shortcuts:
+                Image(systemName: "command").font(.system(size: size * 0.55)).foregroundStyle(Color(NSColor(hex: "#A0A6B4")!))
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+private struct SearchField: View {
+    let placeholder: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Color.texMuted)
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(Color.texPrimary)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(Color.texMuted)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.texField))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.texControl))
+    }
+}
+
+// MARK: - building blocks
+
+private struct SectionTitle: View {
+    let text: String
+    init(_ t: String) { text = t }
+    var body: some View {
+        Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.texRow)
+            .padding(.top, 6)
+    }
+}
+
+/// Rounded group of rows with hairline dividers between them.
+private struct SettingsGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group(subviews: content) { subviews in
+                ForEach(Array(subviews.enumerated()), id: \.offset) { i, v in
+                    if i > 0 { Rectangle().fill(Color.texDivider).frame(height: 1) }
+                    v
+                }
+            }
+        }
+        .background(Color.texGroup)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.texBorder))
+    }
+}
+
+private struct SettingsRow<Trailing: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    var height: CGFloat? = nil
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 12.5)).foregroundStyle(Color.texRow)
+                if let subtitle {
+                    Text(subtitle).font(.system(size: 11)).foregroundStyle(Color.texMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            trailing
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: height ?? (subtitle == nil ? 40 : 58))
+    }
+}
+
+private struct Footnote: View {
+    let text: String
+    init(_ t: String) { text = t }
+    var body: some View {
+        Text(text).font(.system(size: 11.5)).foregroundStyle(Color.texMuted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct TexToggleStyle: ToggleStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        Button { withAnimation(.easeOut(duration: 0.12)) { c.isOn.toggle() } } label: {
+            ZStack(alignment: c.isOn ? .trailing : .leading) {
+                Capsule().fill(c.isOn ? Color.texAccent : Color(NSColor(hex: "#33363F")!))
+                Circle().fill(.white).frame(width: 14, height: 14).padding(2)
+            }
+            .frame(width: 30, height: 18)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct PillButton: View {
+    let title: String
+    var destructive = false
+    var accent = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(destructive ? Color.texRed : accent ? Color.texAccent : Color.texPrimary)
+                .padding(.horizontal, 12).frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6)
+                    .fill(destructive ? Color(NSColor(hex: "#2A1D1D")!) : Color.texControl))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct LinkButton: View {
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color.texAccent)
+        }.buttonStyle(.plain)
+    }
+}
+
+private struct Segmented<T: Hashable>: View {
+    let options: [T]
+    let label: (T) -> String
+    @Binding var selection: T
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { o in
+                Button { selection = o } label: {
+                    Text(label(o))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(o == selection ? Color.texBright : Color.texSecondary)
+                        .padding(.horizontal, 10).frame(height: 20)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(o == selection ? Color(NSColor(hex: "#33363F")!) : .clear))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.texField))
+    }
+}
+
+// MARK: - texd
+
+private struct TexdPage: View {
+    private let model = AppModel.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            statusCard
+            SectionTitle("Details")
+            SettingsGroup {
+                SettingsRow(title: "Socket", height: 38) {
+                    Text(Fmt.tildePath(texSocketPath())).font(.custom("JetBrains Mono", size: 11)).foregroundStyle(Color.texSecondary)
+                        .lineLimit(1).truncationMode(.middle)
+                    LinkButton(title: "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("unix://" + texSocketPath(), forType: .string)
+                    }
+                }
+                SettingsRow(title: "Log", height: 38) {
+                    Text(Fmt.tildePath(StatusMenuController.logPath)).font(.custom("JetBrains Mono", size: 11)).foregroundStyle(Color.texSecondary)
+                        .lineLimit(1).truncationMode(.middle)
+                    LinkButton(title: "Open") { DaemonActions.openLog() }
+                }
+                SettingsRow(title: "Engine", height: 38) { value(model.status?.engine ?? model.hello?.engine ?? "—") }
+                SettingsRow(title: "Sessions", height: 38) { value(model.isConnected ? "\(model.sessions.count)" : "—") }
+                SettingsRow(title: "Panes", height: 38) { value(panesText) }
+            }
+            Footnote("Shells keep running when you quit Tex. Stopping texd ends every pane.")
+        }
+    }
+
+    private func value(_ s: String) -> some View {
+        Text(s).font(.system(size: 12)).foregroundStyle(Color.texSecondary)
+    }
+
+    private var panesText: String {
+        guard model.isConnected else { return "—" }
+        let running = model.runningPanes
+        let exited = model.status?.panesExited ?? model.allPanes.filter { !$0.isRunning }.count
+        return exited > 0 ? "\(running) running · \(exited) exited" : "\(running) running"
+    }
+
+    private var statusCard: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(Color(NSColor(hex: "#22252B")!))
+                Image(nsImage: Logo.mark).resizable().scaledToFit().frame(height: 30)
+            }
+            .frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("texd").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.texBright)
+                    if let v = model.hello?.daemonVersion ?? model.status?.version {
+                        Text(v).font(.custom("JetBrains Mono", size: 11)).foregroundStyle(Color.texMuted)
+                    }
+                }
+                HStack(spacing: 6) {
+                    Circle().fill(model.isConnected ? Color.texGreen : Color.texRed).frame(width: 7, height: 7)
+                    Text(statusLine).font(.system(size: 12)).foregroundStyle(Color.texSecondary)
+                }
+            }
+            Spacer()
+            if model.isConnected {
+                PillButton(title: "Restart…") { DaemonActions.confirmRestart() }
+                PillButton(title: "Stop…", destructive: true) { DaemonActions.confirmStop() }
+            } else {
+                PillButton(title: "Start texd", accent: true) { model.startDaemon() }
+                    .disabled(!model.userStopped && !model.daemonMissing)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 76)
+        .background(Color.texGroup)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.texBorder))
+    }
+
+    private var statusLine: String {
+        switch model.health {
+        case .running:
+            var parts = ["Running"]
+            if let pid = model.status?.pid ?? model.hello?.pid { parts.append("pid \(pid)") }
+            if let d = Fmt.date(model.status?.startedAt ?? model.hello?.startedAt) {
+                parts.append("up " + Fmt.duration(model.now.timeIntervalSince(d)))
+            }
+            return parts.joined(separator: " · ")
+        case .notRunning: return model.userStopped ? "Stopped" : "Not running"
+        case .reconnecting: return "Connecting…"
+        }
+    }
+}
+
+/// Daemon actions shared by the menu bar extra and Settings.
+enum DaemonActions {
+    static func openLog() {
+        let p = StatusMenuController.logPath
+        let url = URL(fileURLWithPath: p)
+        if FileManager.default.fileExists(atPath: p) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.open(url.deletingLastPathComponent())
+        }
+    }
+
+    private static func confirm(_ title: String, _ button: String, _ info: String) -> Bool {
+        NSApp.activate()
+        let a = NSAlert()
+        a.icon = Logo.appIcon
+        a.messageText = title
+        a.informativeText = info
+        a.addButton(withTitle: button).hasDestructiveAction = true
+        a.addButton(withTitle: "Cancel")
+        return a.runModal() == .alertFirstButtonReturn
+    }
+
+    private static var panesPhrase: String {
+        let n = AppModel.shared.totalPanes
+        return "All \(n) pane\(n == 1 ? "" : "s")"
+    }
+
+    static func confirmStop() {
+        guard confirm("Stop texd?", "Stop texd",
+                      "\(panesPhrase) will be stopped. Tex will not restart texd until you start it again.") else { return }
+        AppModel.shared.shutdownDaemon {}
+    }
+
+    static func confirmRestart() {
+        guard confirm("Restart texd?", "Restart texd",
+                      "\(panesPhrase) will be stopped, then texd starts again with no sessions.") else { return }
+        let model = AppModel.shared
+        model.shutdownDaemon {
+            // Give the old daemon a moment to remove its socket before reconnecting.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.startDaemon() }
+        }
+    }
+}
+
+// MARK: - general
+
+private struct GeneralPage: View {
+    @AppStorage("showMenuBar") private var showMenuBar = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsGroup {
+                SettingsRow(title: "Show in menu bar",
+                            subtitle: "Keeps a tex menu in the menu bar, so you can reach sessions with no window open.") {
+                    Toggle("", isOn: $showMenuBar).toggleStyle(TexToggleStyle())
+                }
+            }
+            .onChange(of: showMenuBar) { (NSApp.delegate as? AppDelegate)?.updateStatusItem() }
+        }
+    }
+}
+
+// MARK: - terminal
+
+private struct TerminalPage: View {
+    @State private var fontSize = Double(TerminalFonts.shared.size)
+    @State private var family = TerminalFonts.shared.family
+    @State private var blink = TerminalPrefs.cursorBlink
+    @State private var textEditing = ShortcutStore.textEditingEnabled
+    @State private var optionKey = TerminalPrefs.optionKey
+    @State private var families: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Font")
+            SettingsGroup {
+                SettingsRow(title: "Family") {
+                    Picker("", selection: $family) {
+                        Text("Default (JetBrains Mono)").tag("")
+                        Divider()
+                        ForEach(families, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 200)
+                }
+                SettingsRow(title: "Size") {
+                    Text("\(Int(fontSize)) pt").font(.system(size: 12)).foregroundStyle(Color.texPrimary)
+                    HStack(spacing: 0) {
+                        stepButton("minus") { fontSize = max(8, fontSize - 1) }
+                        stepButton("plus") { fontSize = min(32, fontSize + 1) }
+                    }
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.texControl))
+                }
+                SettingsRow(title: "Blinking cursor") {
+                    Toggle("", isOn: $blink).toggleStyle(TexToggleStyle())
+                }
+            }
+            SectionTitle("Keyboard").padding(.top, 6)
+            SettingsGroup {
+                SettingsRow(title: "macOS text editing",
+                            subtitle: "⌥← ⌥→ move by word · ⌘← ⌘→ start / end of line · ⌥⌫ ⌘⌫ delete word / line") {
+                    Toggle("", isOn: $textEditing).toggleStyle(TexToggleStyle())
+                }
+                SettingsRow(title: "Option key",
+                            subtitle: "As Meta, ⌥B ⌥F ⌥D reach the shell instead of typing ∫ ƒ ∂.") {
+                    Segmented(options: TerminalPrefs.OptionKey.allCases, label: { $0.label }, selection: $optionKey)
+                }
+            }
+            Footnote("Change or clear any of these keys in Shortcuts → Text editing.")
+        }
+        .onAppear { if families.isEmpty { families = TerminalFonts.monospacedFamilies() } }
+        .onChange(of: fontSize) { TerminalFonts.shared.setSize(CGFloat(fontSize)) }
+        .onChange(of: family) { TerminalFonts.shared.setFamily(family) }
+        .onChange(of: blink) { TerminalPrefs.cursorBlink = blink }
+        .onChange(of: textEditing) { ShortcutStore.textEditingEnabled = textEditing }
+        .onChange(of: optionKey) { TerminalPrefs.optionKey = optionKey }
         .onReceive(NotificationCenter.default.publisher(for: TerminalFonts.changed)) { _ in
             fontSize = Double(TerminalFonts.shared.size)
         }
+    }
+
+    private func stepButton(_ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.texRow)
+                .frame(width: 23, height: 22).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+
+// MARK: - shortcuts
+
+/// Captures the next key press for the shortcut being recorded. A local monitor runs
+/// before menu key equivalents, so recording ⌘W doesn't close anything.
+final class KeyRecorder: ObservableObject {
+    static let shared = KeyRecorder()
+    @Published private(set) var recording: String?
+    @Published var notice: String?
+    private var monitor: Any?
+
+    func start(_ id: String) {
+        stop()
+        recording = id
+        notice = nil
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            self?.handle(e)
+            return nil
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = nil
+    }
+
+    private func handle(_ e: NSEvent) {
+        guard let id = recording else { return }
+        let mods = e.modifierFlags.intersection(KeyCombo.relevant)
+        if mods.isEmpty && e.keyCode == 53 { stop(); return } // Esc cancels
+        if mods.isEmpty && (e.keyCode == 51 || e.keyCode == 117) { // ⌫ / ⌦ clears
+            ShortcutStore.shared.set(id, nil); stop(); return
+        }
+        guard let c = KeyCombo(event: e), c.isAcceptable else {
+            NSSound.beep()
+            notice = "Shortcuts need ⌘, ⌃ or ⌥ (or a function key). Esc cancels, ⌫ clears."
+            return
+        }
+        let store = ShortcutStore.shared
+        if let other = store.owner(of: c, except: id) {
+            notice = "\(c.display) was used by \(other.title). It has no shortcut now."
+        }
+        store.set(id, c)
+        stop()
+    }
+}
+
+private struct RestoreDefaultsButton: View {
+    @State private var tick = 0
+    var body: some View {
+        let _ = tick
+        Button {
+            KeyRecorder.shared.stop()
+            ShortcutStore.shared.resetAll()
+        } label: {
+            Text("Restore Defaults").font(.system(size: 11.5)).foregroundStyle(Color(NSColor(hex: "#A0A6B4")!))
+                .padding(.horizontal, 10).frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor(hex: "#1C1E23")!)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!ShortcutStore.shared.hasCustomizations)
+        .opacity(ShortcutStore.shared.hasCustomizations ? 1 : 0.5)
+        .onReceive(NotificationCenter.default.publisher(for: ShortcutStore.changed)) { _ in tick += 1 }
+    }
+}
+
+private struct ShortcutsPage: View {
+    @ObservedObject private var recorder = KeyRecorder.shared
+    @State private var filter = ""
+    @State private var tick = 0
+    private let store = ShortcutStore.shared
+
+    private func rows(_ g: ShortcutGroup) -> [ShortcutAction] {
+        let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
+        return store.actions.filter { a in
+            a.group == g && (q.isEmpty || a.title.lowercased().contains(q) || g.rawValue.lowercased().contains(q)
+                             || (store.combo(a.id)?.display.lowercased().contains(q) ?? false))
+        }
+    }
+
+    var body: some View {
+        let _ = tick
+        VStack(alignment: .leading, spacing: 8) {
+            SearchField(placeholder: "Filter shortcuts", text: $filter).frame(height: 30)
+            if let n = recorder.notice {
+                Text(n).font(.system(size: 11.5)).foregroundStyle(Color.texAccent)
+            }
+            ForEach(ShortcutGroup.allCases, id: \.self) { g in
+                let list = rows(g)
+                if !list.isEmpty {
+                    SectionTitle(g.rawValue)
+                    if g == .textEditing && !ShortcutStore.textEditingEnabled {
+                        Footnote("Off. Turn on “macOS text editing” in Settings → Terminal.")
+                    }
+                    SettingsGroup {
+                        ForEach(list) { a in row(a) }
+                    }
+                    .opacity(g == .textEditing && !ShortcutStore.textEditingEnabled ? 0.5 : 1)
+                }
+            }
+            if ShortcutGroup.allCases.allSatisfy({ rows($0).isEmpty }) {
+                Footnote("No shortcuts match “\(filter)”.")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ShortcutStore.changed)) { _ in tick += 1 }
+        .onDisappear { recorder.stop(); recorder.notice = nil }
+    }
+
+    private func row(_ a: ShortcutAction) -> some View {
+        SettingsRow(title: a.title, height: 34) {
+            if store.isCustomized(a.id) {
+                Button { recorder.stop(); store.reset(a.id) } label: {
+                    Image(systemName: "arrow.counterclockwise").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.texSecondary).frame(width: 18, height: 18).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Restore \(a.defaultCombo?.display ?? "no shortcut")")
+            }
+            KeyChip(combo: store.combo(a.id), recording: recorder.recording == a.id) {
+                if recorder.recording == a.id { recorder.stop() } else { recorder.start(a.id) }
+            }
+        }
+        .padding(.trailing, -6)
+    }
+}
+
+private struct KeyChip: View {
+    let combo: KeyCombo?
+    let recording: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if recording {
+                    Text("Type shortcut…").foregroundStyle(Color(NSColor(hex: "#FF9A52")!))
+                } else if let combo {
+                    Text(combo.display).fontWeight(.semibold).foregroundStyle(Color.texPrimary)
+                } else {
+                    Text("Record Shortcut").foregroundStyle(Color.texMuted)
+                }
+            }
+            .font(.system(size: 11.5))
+            .frame(width: 120, height: 22)
+            .background(RoundedRectangle(cornerRadius: 5).fill(
+                recording ? Color.texAccent.opacity(0.15) : combo == nil ? Color(NSColor(hex: "#1C1E23")!) : Color.texControl))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(recording ? Color.texAccent : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(recording ? "Press keys · Esc cancels · ⌫ clears" : "Click to record a new shortcut")
     }
 }

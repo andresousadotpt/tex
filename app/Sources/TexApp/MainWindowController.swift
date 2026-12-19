@@ -121,9 +121,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         guard let s = model.session(ui.sessionID) else { return }
         let live = Set(s.panes.map(\.id))
         layoutRoot = layoutRoot?.pruned(keeping: live)
-        if layoutRoot == nil, let first = s.panes.first { layoutRoot = LayoutNode(pane: first.id) }
+        if layoutRoot == nil, let newest = s.panes.last { layoutRoot = LayoutNode(pane: newest.id) }
         if let f = ui.focusedPaneID, !(layoutRoot?.contains(f) ?? false) { ui.focusedPaneID = nil }
-        if ui.focusedPaneID == nil { ui.focusedPaneID = layoutRoot?.leaves.first }
+        if ui.focusedPaneID == nil { ui.focusedPaneID = newestPane(in: layoutRoot?.leaves ?? []) }
         if split.zoomedPane.map({ !live.contains($0) }) ?? false { split.zoomedPane = nil }
         split.root = layoutRoot
         split.reload()
@@ -307,17 +307,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         }
     }
 
+    /// Closes a pane. Focus moves to the most recently created pane that is left, so
+    /// repeated ⌘W closes panes from newest to oldest.
     func reallyClose(_ id: String) {
-        let order = layoutRoot?.leaves ?? []
         if let root = layoutRoot, !root.remove(id) { layoutRoot = nil }
-        if ui.focusedPaneID == id {
-            let i = order.firstIndex(of: id) ?? 0
-            let rest = order.filter { $0 != id }
-            ui.focusedPaneID = rest.isEmpty ? nil : rest[min(i, rest.count - 1)]
+        if layoutRoot == nil {
+            // The last visible pane went away: show the session's newest other pane.
+            let others = model.session(ui.sessionID)?.panes.map(\.id).filter { $0 != id } ?? []
+            layoutRoot = others.last.map { LayoutNode(pane: $0) }
+        }
+        if ui.focusedPaneID == id || layoutRoot == nil {
+            ui.focusedPaneID = newestPane(in: (layoutRoot?.leaves ?? []).filter { $0 != id })
         }
         model.killPane(id)
         reconcile()
         if let f = ui.focusedPaneID { focus(f) }
+    }
+
+    /// The most recently created of `ids`. Session panes are ordered by `created_at`
+    /// (PROTOCOL.md), so the later index is the newer pane.
+    private func newestPane(in ids: [String]) -> String? {
+        let order = model.session(ui.sessionID)?.panes.map(\.id) ?? []
+        return ids.max { (order.firstIndex(of: $0) ?? -1) < (order.firstIndex(of: $1) ?? -1) }
     }
 
     @objc func detachWindow(_ sender: Any?) { window?.close() }

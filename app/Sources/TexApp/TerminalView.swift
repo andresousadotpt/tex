@@ -48,6 +48,8 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
 
     private var scrollAccum: CGFloat = 0
     private var blinkOn = true
+    /// Key whose release isn't reported because its press was sent as raw input.
+    private var swallowKeyUp: UInt16?
     private var blinkTimer: Timer?
     private var resizeWork: DispatchWorkItem?
 
@@ -59,7 +61,11 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
                                                name: TerminalFonts.changed, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(connectionChanged),
                                                name: AppModel.connectionChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(prefsChanged),
+                                               name: TerminalPrefs.changed, object: nil)
     }
+
+    @objc private func prefsChanged() { resetBlink(); needsDisplay = true }
     required init?(coder: NSCoder) { fatalError() }
 
     deinit { blinkTimer?.invalidate() }
@@ -216,7 +222,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             drawLine(line, ctx: ctx, x: x, baseline: top + fonts.ascent)
             return
         }
-        if c.blink && isFocusedPane && !blinkOn { return }
+        if c.blink && TerminalPrefs.cursorBlink && isFocusedPane && !blinkOn { return }
         ctx.setFillColor(buf.cursorColor)
         let cellW = CGFloat(buf.cell(c.x, c.y)?.2 ?? 1) * cw
         switch c.style {
@@ -289,7 +295,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         blinkOn = true
         blinkTimer?.invalidate()
         blinkTimer = nil
-        guard isFocusedPane, window != nil else { return }
+        guard isFocusedPane, window != nil, TerminalPrefs.cursorBlink else { return }
         blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
             guard let self, let b = self.buffer, b.cursor.blink, b.cursor.visible else { return }
             self.blinkOn.toggle()
@@ -331,8 +337,18 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     override func keyDown(with event: NSEvent) {
-        guard paneID != nil else { return }
+        guard let pane = paneID else { return }
         let flags = event.modifierFlags
+
+        // macOS text-editing shortcuts (⌥← word left, ⌘← line start…): Settings → Shortcuts.
+        if markedText.length == 0, let text = ShortcutStore.shared.terminalText(for: event) {
+            resetBlink()
+            if !event.isARepeat { jumpToBottomIfScrolled(); clearSelection() }
+            swallowKeyUp = event.keyCode
+            model.send(Req.input(pane, text))
+            return
+        }
+
         if flags.contains(.command) { return } // menus already had their chance
         resetBlink()
         let action = event.isARepeat ? "repeat" : "press"
@@ -341,6 +357,14 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         // Ctrl combos bypass the input method so ^C etc. are encoded by the daemon.
         if flags.contains(.control) && markedText.length == 0 {
             sendKey(event, action: action, text: nil)
+            return
+        }
+
+        // ⌥ as Meta: ESC + the character the key types without ⌥ (⌥B → ESC b).
+        if markedText.length == 0, TerminalPrefs.optionIsMeta(event),
+           let base = KeyMap.cleanText(event.characters(byApplyingModifiers: flags.intersection(.shift))) {
+            swallowKeyUp = event.keyCode
+            model.send(Req.input(pane, "\u{1b}" + base))
             return
         }
 
@@ -361,6 +385,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     override func keyUp(with event: NSEvent) {
+        if swallowKeyUp == event.keyCode { swallowKeyUp = nil; return }
         guard paneID != nil, !event.modifierFlags.contains(.command), markedText.length == 0,
               KeyMap.code(for: event) != nil else { return }
         sendKey(event, action: "release", text: nil)

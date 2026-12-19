@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"strings"
 
 	"tex/internal/proto"
 	"tex/internal/screen"
@@ -117,6 +118,16 @@ func (s *Server) dispatch(c *Conn, r *proto.Request) {
 			fail(errors.New("no session " + r.SessionID))
 			return
 		}
+		s.changed()
+		c.reply(ok(r.ID))
+
+	case "rename_pane":
+		p, err := s.pane(r.PaneID)
+		if err != nil {
+			fail(err)
+			return
+		}
+		p.SetName(strings.TrimSpace(r.Name))
 		s.changed()
 		c.reply(ok(r.ID))
 

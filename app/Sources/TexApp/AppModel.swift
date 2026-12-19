@@ -436,6 +436,11 @@ final class AppModel {
         request(Req.renameSession(id, name: name))
     }
 
+    /// `""` clears the name, so the pane shows its program's title again.
+    func renamePane(_ id: String, to name: String) {
+        request(Req.renamePane(id, name: name))
+    }
+
     func startDaemon() {
         userStopped = false
         if !isConnected { connect() }

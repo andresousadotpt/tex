@@ -90,6 +90,7 @@ type Pane struct {
 	search       *ghostty.Search // non-nil while find is active
 	findQuery    string
 	oscTitle     string
+	name         string // user-given name (rename_pane); "" = none
 	oscCwd       string
 	bellCount    int
 	cols, rows   int
@@ -800,6 +801,13 @@ func (p *Pane) PID() int { return p.pid }
 
 // ---- listing ----
 
+// SetName sets the user-given name; "" clears it.
+func (p *Pane) SetName(name string) {
+	p.mu.Lock()
+	p.name = name
+	p.mu.Unlock()
+}
+
 // Info returns the protocol Pane object.
 func (p *Pane) Info() proto.Pane {
 	p.mu.Lock()
@@ -813,6 +821,7 @@ func (p *Pane) Info() proto.Pane {
 		ID:           p.ID,
 		SessionID:    p.SessionID,
 		Title:        title,
+		Name:         p.name,
 		Cwd:          cwd,
 		Command:      p.Command,
 		PID:          p.pid,

@@ -23,6 +23,8 @@ struct Pane: Decodable, Identifiable, Equatable {
     var id: String
     var sessionID: String
     var title: String
+    /// User-given name (`rename_pane`); shown instead of `title` when set.
+    var name: String?
     var cwd: String
     var command: [String]
     var pid: Int?
@@ -37,7 +39,7 @@ struct Pane: Decodable, Identifiable, Equatable {
     var ports: [Int]?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, cwd, command, pid, status, cols, rows, ports
+        case id, title, name, cwd, command, pid, status, cols, rows, ports
         case sessionID = "session_id", exitCode = "exit_code", bellCount = "bell_count"
         case createdAt = "created_at", lastActivity = "last_activity"
     }
@@ -47,6 +49,7 @@ struct Pane: Decodable, Identifiable, Equatable {
         id = try c.decode(String.self, forKey: .id)
         sessionID = (try? c.decodeIfPresent(String.self, forKey: .sessionID)) ?? ""
         title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)).flatMap { $0.isEmpty ? nil : $0 }
         cwd = (try? c.decodeIfPresent(String.self, forKey: .cwd)) ?? ""
         command = (try? c.decodeIfPresent([String].self, forKey: .command)) ?? []
         pid = try? c.decodeIfPresent(Int.self, forKey: .pid)
@@ -61,6 +64,9 @@ struct Pane: Decodable, Identifiable, Equatable {
     }
 
     var isRunning: Bool { status == "running" }
+
+    /// What lists show for the pane: the user's name, else the program's title.
+    var label: String { name ?? (title.isEmpty ? titleParts.name : title) }
 
     /// "zsh ~/repos/x" → ("zsh", "~/repos/x"); "claude · design" → ("claude", "design").
     var titleParts: (name: String, detail: String) {
@@ -313,6 +319,7 @@ enum Req {
     static func closeSession(_ s: String) -> Msg { ["type": "close_session", "session_id": s] }
     static func undoClose() -> Msg { ["type": "undo_close"] }
     static func renameSession(_ s: String, name: String) -> Msg { ["type": "rename_session", "session_id": s, "name": name] }
+    static func renamePane(_ p: String, name: String) -> Msg { ["type": "rename_pane", "pane_id": p, "name": name] }
     static func newSession(name: String?, cwd: String?, command: [String]? = nil, cols: Int, rows: Int) -> Msg {
         var o: Msg = ["type": "new_session", "cols": cols, "rows": rows]
         if let name, !name.isEmpty { o["name"] = name }

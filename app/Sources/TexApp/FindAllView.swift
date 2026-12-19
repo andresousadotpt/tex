@@ -135,7 +135,7 @@ struct FindAllView: View {
 
     private func header(_ r: FindResults.PaneMatch) -> some View {
         let s = model.session(r.sessionID), p = model.pane(r.paneID)
-        let title = p.map { $0.title.isEmpty ? $0.titleParts.name : $0.title } ?? r.paneID
+        let title = p.map(\.label) ?? r.paneID
         return HStack(spacing: 6) {
             Text(s?.name ?? "").foregroundStyle(Color.texRow)
             Text("›").foregroundStyle(Color.texFaint)

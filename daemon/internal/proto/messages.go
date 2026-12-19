@@ -61,6 +61,7 @@ type Pane struct {
 	ID           string    `json:"id"`
 	SessionID    string    `json:"session_id"`
 	Title        string    `json:"title"`
+	Name         string    `json:"name,omitempty"` // set by rename_pane; clients show it instead of Title
 	Cwd          string    `json:"cwd"`
 	Command      []string  `json:"command"`
 	PID          int       `json:"pid"`

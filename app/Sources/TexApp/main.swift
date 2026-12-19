@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: ShortcutStore.changed, object: nil, queue: .main) { [weak self] _ in
             self?.updateBiggerAlias()
         }
-        // Tab shortcuts (⌃⇥ / ⌃⇧⇥ next/previous session): see ShortcutStore.monitoredAction.
+        // Tab shortcuts (⌃⇥ / ⌃⇧⇥ next/previous pane in any session): see ShortcutStore.monitoredAction.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             guard let sel = ShortcutStore.shared.monitoredAction(for: e) else { return e }
             return NSApp.sendAction(sel, to: nil, from: nil) ? nil : e
@@ -243,6 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bound("go-to-pane"),
             bound("previous-pane"),
             bound("next-pane"),
+            hidden(bound("previous-pane-all")),
+            hidden(bound("next-pane-all")),
             bound("focus-left"),
             bound("focus-right"),
             bound("focus-up"),
@@ -251,8 +253,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bound("switch-session"),
             bound("previous-session"),
             bound("next-session"),
-            hidden(bound("previous-session-alt")),
-            hidden(bound("next-session-alt")),
             sessionsSubmenu(),
             .separator(),
             bound("rename-session"),

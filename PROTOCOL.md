@@ -65,6 +65,8 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
 - `status`: `"running"` | `"exited"`. Exited panes stay listed (showing `exit_code`)
   until killed.
 - `title`: OSC 0/2 title if the program set one, else `"<process> <cwd with ~>"`.
+- `name` (optional): a name the user gave the pane with `rename_pane`. Absent when
+  unset. Clients show it instead of `title`; `title` keeps tracking the program.
 - `cwd`: from OSC 7 if reported, else the process's cwd (`proc_pidinfo`).
 - Ids are short random strings with a `s_` / `p_` prefix. Sessions are ordered by
   `created_at`, panes by `created_at` inside each session.
@@ -78,6 +80,7 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
 | `new_session` | `name?`, `cwd?`, `command?` (argv) , `cols?`, `rows?` | `{"type":"session_created","session":Session}` (contains its first pane) |
 | `new_pane` | `session_id`, `cwd?`, `command?`, `cols?`, `rows?` | `{"type":"pane_created","pane":Pane}` |
 | `rename_session` | `session_id`, `name` | `{"type":"ok"}` |
+| `rename_pane` | `pane_id`, `name?` (`""` or absent clears it) | `{"type":"ok"}` |
 | `kill_pane` | `pane_id` | `{"type":"ok"}` (SIGHUP to the process group, then removes the pane) |
 | `kill_session` | `session_id` | `{"type":"ok"}` |
 | `close_pane` | `pane_id` | `{"type":"ok"}` (hides the pane; it can be reopened with `undo_close`, see "Closing and reopening") |

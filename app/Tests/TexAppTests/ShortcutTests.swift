@@ -35,7 +35,7 @@ final class ShortcutTests: XCTestCase {
             "split-up": KeyCombo(up, [.command, .shift]), "focus-left": KeyCombo(left, [.command, .option]),
             "previous-prompt": KeyCombo(up, .command), "next-session": KeyCombo("]", [.command, .shift]),
             "session-1": KeyCombo("1", .command), "session-9": KeyCombo("9", .command),
-            "next-session-alt": KeyCombo("\t", .control), "previous-session-alt": KeyCombo("\t", [.control, .shift]),
+            "next-pane-all": KeyCombo("\t", .control), "previous-pane-all": KeyCombo("\t", [.control, .shift]),
             "reopen-closed": KeyCombo("t", [.command, .shift]), "float-pane": KeyCombo("\r", [.command, .option]),
             "minimize-floating": KeyCombo("m", [.command, .option]),
             "minimize-all-floating": KeyCombo("\r", [.command, .option, .shift]),
@@ -60,8 +60,8 @@ final class ShortcutTests: XCTestCase {
                                            isARepeat: false, keyCode: tab))
         }
         let s = ShortcutStore.shared
-        XCTAssertEqual(s.monitoredAction(for: try ev(.control, "\t")), #selector(MainWindowController.nextSession(_:)))
-        XCTAssertEqual(s.monitoredAction(for: try ev([.control, .shift], "\u{19}")), #selector(MainWindowController.previousSession(_:)))
+        XCTAssertEqual(s.monitoredAction(for: try ev(.control, "\t")), #selector(MainWindowController.nextPaneAnySession(_:)))
+        XCTAssertEqual(s.monitoredAction(for: try ev([.control, .shift], "\u{19}")), #selector(MainWindowController.previousPaneAnySession(_:)))
         XCTAssertNil(s.monitoredAction(for: try ev([], "\t")), "plain Tab goes to the shell")
     }
 

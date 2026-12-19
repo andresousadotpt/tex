@@ -355,7 +355,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         guard let p = focusedPane else { return }
         if p.runsNonShell, let window {
             let a = NSAlert()
-            a.messageText = "Close “\(p.titleParts.name)”?"
+            a.messageText = "Close “\(p.name ?? p.titleParts.name)”?"
             let reopen = ShortcutStore.shared.combo("reopen-closed").map { " (\($0.display))" } ?? ""
             a.informativeText = "A process is still running in this pane. It keeps running for 10 minutes so you can reopen the pane\(reopen); after that it is stopped."
             a.addButton(withTitle: "Close Pane")
@@ -436,6 +436,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         show(session: ss[(i + d + ss.count) % ss.count].id)
     }
 
+    @objc func nextPaneAnySession(_ sender: Any?) { stepPaneAnySession(1) }
+    @objc func previousPaneAnySession(_ sender: Any?) { stepPaneAnySession(-1) }
+
+    /// ⌃⇥ / ⌃⇧⇥: every pane of every session, in sidebar order (sessions, then their rows,
+    /// then the panes of a split row in layout order), wrapping around at either end.
+    private func stepPaneAnySession(_ d: Int) {
+        let all = PaneGroups.cycleOrder(model.sessions, groups: ui.paneGroups)
+        guard all.count > 1 else { return }
+        let i = all.firstIndex(of: ui.focusedPaneID ?? "") ?? (d > 0 ? -1 : 0)
+        show(pane: all[(i + d + all.count) % all.count])
+    }
+
     /// ⌘1…⌘8 pick a session by its sidebar position; ⌘9 picks the last one.
     @objc func selectSessionSlot(_ sender: Any?) {
         guard let id = (sender as? NSMenuItem)?.identifier?.rawValue, id.hasPrefix("session-"),
@@ -501,6 +513,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         }
     }
 
+    func renamePane(_ p: Pane) {
+        guard let window else { return }
+        let a = NSAlert()
+        a.messageText = "Rename pane"
+        a.informativeText = "Leave empty to show the program's title."
+        let tf = NSTextField(string: p.name ?? "")
+        tf.placeholderString = p.title.isEmpty ? p.titleParts.name : p.title
+        tf.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
+        a.accessoryView = tf
+        a.addButton(withTitle: "Rename")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = tf
+        a.beginSheetModal(for: window) { [weak self] r in
+            let name = tf.stringValue.trimmingCharacters(in: .whitespaces)
+            if r == .alertFirstButtonReturn, name != (p.name ?? "") { self?.model.renamePane(p.id, to: name) }
+        }
+    }
+
     func confirmKillSession(_ s: Session) {
         guard let window else { return }
         let a = NSAlert()
@@ -534,6 +564,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
             return focusablePanes.count > 1
         case #selector(nextSession(_:)), #selector(previousSession(_:)):
             return model.sessions.count > 1
+        case #selector(nextPaneAnySession(_:)), #selector(previousPaneAnySession(_:)):
+            return model.sessions.reduce(0) { $0 + $1.panes.count } > 1
         case #selector(scrollToPreviousPrompt(_:)), #selector(scrollToNextPrompt(_:)), #selector(scrollToTop(_:)),
              #selector(scrollToBottom(_:)), #selector(scrollTerminalPageUp(_:)), #selector(scrollTerminalPageDown(_:)):
             return ui.focusedPaneID != nil
@@ -713,6 +745,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
                 self.newPane(nil)
             },
             renameSession: { [weak self] s in self?.renameSession(s) },
+            renamePane: { [weak self] p in self?.renamePane(p) },
             killSession: { [weak self] s in self?.confirmKillSession(s) })
     }
 

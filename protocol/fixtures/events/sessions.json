@@ -29,6 +29,7 @@
           "id": "p_04ab",
           "session_id": "s_7f3a",
           "title": "make ~/repos/personal/tex",
+          "name": "tests",
           "cwd": "/Users/me/repos/personal/tex",
           "command": [
             "make",

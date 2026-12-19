@@ -91,6 +91,7 @@ func buildFixtures(t *testing.T) map[string]any {
 	exited.ID, exited.Title, exited.Command, exited.PID = "p_04ab", "make ~/repos/personal/tex", []string{"make", "test"}, 48300
 	exited.Status, exited.ExitCode, exited.BellCount = proto.StatusExited, &code, 2
 	exited.CreatedAt = ts.Add(time.Minute)
+	exited.Name = "tests"
 	session := proto.Session{ID: "s_7f3a", Name: "tex", CreatedAt: ts, Clients: 1, Panes: []proto.Pane{running, exited}}
 	title, cwd, bells := "vim PROTOCOL.md", "/Users/me/repos/personal/tex/app", 3
 
@@ -108,6 +109,7 @@ func buildFixtures(t *testing.T) map[string]any {
 		"requests/new_session":    proto.Request{Type: "new_session", ID: id(4), Name: "tex", Cwd: "/Users/me/repos/personal/tex", Command: []string{"/bin/zsh", "-l"}, Cols: 120, Rows: 40},
 		"requests/new_pane":       proto.Request{Type: "new_pane", ID: id(5), SessionID: "s_7f3a", Cwd: "/Users/me", Cols: 120, Rows: 40},
 		"requests/rename_session": proto.Request{Type: "rename_session", ID: id(6), SessionID: "s_7f3a", Name: "work"},
+		"requests/rename_pane":    proto.Request{Type: "rename_pane", ID: id(19), PaneID: "p_91c2", Name: "server"},
 		"requests/kill_pane":      proto.Request{Type: "kill_pane", ID: id(7), PaneID: "p_04ab"},
 		"requests/kill_session":   proto.Request{Type: "kill_session", ID: id(8), SessionID: "s_7f3a"},
 		"requests/attach":         proto.Request{Type: "attach", ID: id(9), PaneID: "p_91c2", Cols: 120, Rows: 40},

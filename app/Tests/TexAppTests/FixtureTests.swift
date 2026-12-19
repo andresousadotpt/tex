@@ -122,6 +122,7 @@ final class FixtureTests: XCTestCase {
             case "close_session": return Req.closeSession(sid)
             case "undo_close": return Req.undoClose()
             case "rename_session": return Req.renameSession(sid, name: f["name"] as? String ?? "")
+            case "rename_pane": return Req.renamePane(pane, name: f["name"] as? String ?? "")
             case "new_session": return Req.newSession(name: f["name"] as? String, cwd: f["cwd"] as? String,
                                                       command: f["command"] as? [String], cols: cols, rows: rows)
             case "new_pane": return Req.newPane(session: sid, cwd: f["cwd"] as? String, cols: cols, rows: rows)

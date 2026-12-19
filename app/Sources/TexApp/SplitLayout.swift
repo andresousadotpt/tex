@@ -308,7 +308,7 @@ final class PaneHeaderView: NSView {
         let x0: CGFloat = 15 + leadingInset
         let glyph = NSAttributedString(string: ">_", attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .medium), .foregroundColor: Theme.textMuted])
-        let name = NSAttributedString(string: parts.name, attributes: [
+        let name = NSAttributedString(string: pane.name ?? parts.name, attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: Theme.textPrimary])
         var detail = parts.detail.isEmpty ? Fmt.tildePath(pane.cwd) : parts.detail
         if !pane.isRunning { detail += detail.isEmpty ? "" : "  ·  "; detail += "exited \(pane.exitCode ?? 0)" }

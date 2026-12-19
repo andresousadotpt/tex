@@ -41,4 +41,28 @@ final class PaneGroupsTests: XCTestCase {
         LayoutNode.saveParked([], session: sid)
         XCTAssertTrue(LayoutNode.loadParked(session: sid).isEmpty)
     }
+
+    func testCycleOrderWalksEverySessionInSidebarOrder() {
+        func session(_ id: String, _ panes: [String]) -> Session {
+            var s = try! JSONDecoder().decode(Session.self, from: Data(#"{"id":"\#(id)","name":"\#(id)","clients":0}"#.utf8))
+            s.panes = panes.map(pane)
+            return s
+        }
+        let ss = [session("s1", ["a", "b", "c"]), session("s2", ["d"]), session("s3", [])]
+        XCTAssertEqual(PaneGroups.cycleOrder(ss, groups: ["s1": [["c", "a"]]]), ["c", "a", "b", "d"])
+    }
+
+    func testImagePasteSendsControlV() {
+        XCTAssertEqual(PasteContent.imagePasteKey, "\u{16}")
+        let pb = NSPasteboard(name: NSPasteboard.Name("tex.test.\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        pb.clearContents()
+        pb.setData(Data([0x89, 0x50, 0x4e, 0x47]), forType: .png)
+        XCTAssertEqual(PasteContent.of(pb), .image)
+        pb.clearContents()
+        pb.setString("hi", forType: .string)
+        XCTAssertEqual(PasteContent.of(pb), .text("hi"))
+        pb.clearContents()
+        XCTAssertEqual(PasteContent.of(pb), .none)
+    }
 }

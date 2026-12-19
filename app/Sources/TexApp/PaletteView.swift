@@ -90,7 +90,7 @@ final class PaletteModel {
         var panes = sessions.flatMap { s in s.panes.map { ($0, s) } }
         if !q.isEmpty {
             panes = panes.compactMap { x in
-                score(q, "\(x.0.title.isEmpty ? x.0.titleParts.name : x.0.title) \(x.1.name)").map { (x, $0) }
+                score(q, "\(x.0.label) \(x.1.name)").map { (x, $0) }
             }
             .sorted { $0.1 > $1.1 }.map(\.0)
         }
@@ -278,7 +278,7 @@ struct PaletteView: View {
     private func label(_ item: PaletteItem) -> String {
         switch item {
         case .session(let s): return s.name
-        case .pane(let p, _): return p.title.isEmpty ? p.titleParts.name : p.title
+        case .pane(let p, _): return p.label
         case .newSession(let q): return q.isEmpty ? "New session" : "New session “\(q)”"
         case .action(let a): return a.label
         }

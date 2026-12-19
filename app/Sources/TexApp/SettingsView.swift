@@ -790,6 +790,8 @@ private struct GeneralPage: View {
 private struct UpdatesGroup: View {
     @State private var autoCheck = Updater.shared.automaticallyChecks
     @State private var lastCheck = Updater.shared.lastCheckDate
+    @State private var checking = false
+    @State private var result: Updater.CheckResult?
     private let available = Updater.shared.isAvailable
 
     var body: some View {
@@ -801,11 +803,13 @@ private struct UpdatesGroup: View {
                         .disabled(!available).opacity(available ? 1 : 0.5)
                 }
                 SettingsRow(title: "Version \(appVersion)", subtitle: lastCheckText) {
-                    PillButton(title: "Check Now") {
-                        Updater.shared.checkForUpdates(nil)
-                        lastCheck = Updater.shared.lastCheckDate
+                    HStack(spacing: 10) {
+                        if let status = statusText {
+                            Text(status.text).font(.system(size: 12)).foregroundStyle(status.color)
+                        }
+                        PillButton(title: "Check Now") { checkNow() }
+                            .disabled(!available || checking).opacity(available && !checking ? 1 : 0.5)
                     }
-                    .disabled(!available).opacity(available ? 1 : 0.5)
                 }
             }
             .onChange(of: autoCheck) { Updater.shared.automaticallyChecks = autoCheck }
@@ -815,6 +819,26 @@ private struct UpdatesGroup: View {
             if !available {
                 Footnote("Updates are off in this build (development or unbundled run).")
             }
+        }
+    }
+
+    private func checkNow() {
+        checking = true
+        result = nil
+        Updater.shared.checkQuietly { r in
+            checking = false
+            result = r
+            lastCheck = Updater.shared.lastCheckDate
+        }
+    }
+
+    private var statusText: (text: String, color: Color)? {
+        if checking { return ("Checking…", .texMuted) }
+        switch result {
+        case .upToDate: return ("No updates", .texGreen)
+        case .available(let v): return ("Version \(v) available", .texAccent)
+        case .failed: return ("Check failed", .texRed)
+        case nil: return nil
         }
     }
 

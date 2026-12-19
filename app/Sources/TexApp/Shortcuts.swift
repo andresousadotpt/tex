@@ -148,8 +148,6 @@ final class ShortcutStore {
             .init(id: "switch-session", title: "Switch Session…", group: .sessions, defaultCombo: k("k"), selector: #selector(wc.showSessionSwitcher(_:))),
             .init(id: "next-session", title: "Next Session", group: .sessions, defaultCombo: k("]", cmdShift), selector: #selector(wc.nextSession(_:))),
             .init(id: "previous-session", title: "Previous Session", group: .sessions, defaultCombo: k("[", cmdShift), selector: #selector(wc.previousSession(_:))),
-            .init(id: "next-session-alt", title: "Next Session (Alternate)", group: .sessions, defaultCombo: k("\t", .control), selector: #selector(wc.nextSession(_:))),
-            .init(id: "previous-session-alt", title: "Previous Session (Alternate)", group: .sessions, defaultCombo: k("\t", [.control, .shift]), selector: #selector(wc.previousSession(_:))),
         ]
         a += sessionSlots
         a += [
@@ -162,6 +160,8 @@ final class ShortcutStore {
             .init(id: "zoom-pane", title: "Zoom Pane", group: .panes, defaultCombo: k("\r", cmdShift), selector: #selector(wc.toggleZoomPane(_:))),
             .init(id: "previous-pane", title: "Previous Pane", group: .panes, defaultCombo: k("["), selector: #selector(wc.focusPreviousPane(_:))),
             .init(id: "next-pane", title: "Next Pane", group: .panes, defaultCombo: k("]"), selector: #selector(wc.focusNextPane(_:))),
+            .init(id: "next-pane-all", title: "Next Pane in Any Session", group: .panes, defaultCombo: k("\t", .control), selector: #selector(wc.nextPaneAnySession(_:))),
+            .init(id: "previous-pane-all", title: "Previous Pane in Any Session", group: .panes, defaultCombo: k("\t", [.control, .shift]), selector: #selector(wc.previousPaneAnySession(_:))),
             .init(id: "focus-left", title: "Focus Pane Left", group: .panes, defaultCombo: k(left, cmdOpt), selector: #selector(wc.focusPaneLeft(_:))),
             .init(id: "focus-right", title: "Focus Pane Right", group: .panes, defaultCombo: k(right, cmdOpt), selector: #selector(wc.focusPaneRight(_:))),
             .init(id: "focus-up", title: "Focus Pane Above", group: .panes, defaultCombo: k(up, cmdOpt), selector: #selector(wc.focusPaneUp(_:))),

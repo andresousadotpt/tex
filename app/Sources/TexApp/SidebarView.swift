@@ -9,6 +9,7 @@ struct SidebarActions {
     var killPane: (String) -> Void
     var newPaneIn: (String) -> Void
     var renameSession: (Session) -> Void
+    var renamePane: (Pane) -> Void
     var killSession: (Session) -> Void
 }
 
@@ -50,6 +51,7 @@ struct SidebarView: View {
                                     .onTapGesture { actions.select(p.id) }
                                     .contextMenu {
                                         Button("Show") { actions.select(p.id) }
+                                        Button("Rename…") { actions.renamePane(p) }
                                         Button("New Pane in “\(s.name)”") { actions.newPaneIn(s.id) }
                                         Divider()
                                         Button(p.isRunning ? "Stop Pane" : "Remove Pane") { actions.killPane(p.id) }
@@ -146,15 +148,32 @@ struct SidebarView: View {
                 .foregroundStyle(unread ? Color.texRow : Color.texMuted)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            if let badge {
-                SlotBadge(text: badge)
-            } else if unread {
+            if unread {
                 Circle().fill(Color.texAccent).frame(width: 6, height: 6)
                     .help("Marked as unread")
             }
         }
         .padding(.leading, 18)
         .padding(.trailing, 16)
+        // ⌘ held: the slot badge slides in over the row from the right, on a scrim that
+        // fades out to the left so the session name stays readable.
+        .overlay(alignment: .trailing) {
+            if let badge {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [Color.texWindow.opacity(0), Color.texWindow],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 36)
+                    SlotBadge(text: badge)
+                        .padding(.leading, 2)
+                        .padding(.trailing, 16)
+                        .frame(maxHeight: .infinity)
+                        .background(Color.texWindow)
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .clipped()
+        .animation(.easeOut(duration: 0.18), value: badge)
         .padding(.top, first ? 8 : 16)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, minHeight: 17, alignment: .leading)
@@ -220,24 +239,21 @@ struct PaneRow: View {
     }
 
     private var displayTitle: String {
-        pane.title.isEmpty ? pane.titleParts.name : pane.title
+        pane.agentLabel
     }
 
-    private var isClaude: Bool { pane.titleParts.name.lowercased().hasPrefix("claude") }
-
-    private var icon: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 4)
-                .fill(isClaude ? Color.texAccent.opacity(0.18) : Color(Theme.rowSelected))
-            if isClaude {
-                Text("✳").font(.system(size: 10)).foregroundStyle(Color.texAccent)
-            } else {
+    @ViewBuilder private var icon: some View {
+        if let agent = pane.agent {
+            AgentBadge(agent: agent)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 4).fill(Color(Theme.rowSelected))
                 Text(">_").font(.system(size: 7.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Color.texMuted)
             }
+            .frame(width: 16, height: 16)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.04), lineWidth: 1))
         }
-        .frame(width: 16, height: 16)
-        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.04), lineWidth: 1))
     }
 
     @ViewBuilder private var status: some View {

@@ -728,9 +728,19 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     @objc func paste(_ sender: Any?) {
-        guard copyMode == nil, let p = paneID, let t = NSPasteboard.general.string(forType: .string), !t.isEmpty else { return }
-        jumpToBottomIfScrolled()
-        model.send(Req.paste(p, t))
+        guard copyMode == nil, let p = paneID else { return }
+        switch PasteContent.of(NSPasteboard.general) {
+        case .text(let t):
+            jumpToBottomIfScrolled()
+            model.send(Req.paste(p, t))
+        case .image:
+            // A terminal can't carry image bytes. Agent CLIs (Claude Code, Codex, …) read
+            // the clipboard themselves when they get ⌃V, so ⌘V on an image sends that.
+            jumpToBottomIfScrolled()
+            model.send(Req.input(p, PasteContent.imagePasteKey))
+        case .none:
+            break
+        }
     }
 
     override func selectAll(_ sender: Any?) {
@@ -985,5 +995,19 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         guard copyMode == nil, let p = paneID, !paths.isEmpty else { return }
         model.send(Req.paste(p, ShellQuote.insertionText(paths)))
         window?.makeFirstResponder(self)
+    }
+}
+
+/// What ⌘V pastes: text wins; a clipboard holding only an image becomes ⌃V for the app.
+enum PasteContent: Equatable {
+    case text(String), image, none
+
+    /// ⌃V (SYN), the key agent CLIs read as "paste the clipboard image".
+    static let imagePasteKey = "\u{16}"
+
+    static func of(_ pb: NSPasteboard) -> PasteContent {
+        if let t = pb.string(forType: .string), !t.isEmpty { return .text(t) }
+        let images: [NSPasteboard.PasteboardType] = [.png, .tiff, NSPasteboard.PasteboardType("public.jpeg")]
+        return pb.availableType(from: images) != nil ? .image : .none
     }
 }

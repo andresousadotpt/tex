@@ -65,7 +65,7 @@ private struct ActivityRow: View {
         HStack(spacing: 9) {
             Circle().fill(dot).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
-                Text(p.title.isEmpty ? p.titleParts.name : p.title)
+                Text(p.label)
                     .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Color.texBright : Color.texRow)
                 Text(subtitle)

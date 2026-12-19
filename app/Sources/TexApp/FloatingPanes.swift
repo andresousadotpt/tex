@@ -20,7 +20,7 @@ extension MainWindowController {
     }
 
     func syncFloating() {
-        floatLayer.update(floating) { [model] id in model.pane(id)?.titleParts.name ?? "pane" }
+        floatLayer.update(floating) { [model] id in model.pane(id).map { $0.name ?? $0.titleParts.name } ?? "pane" }
     }
 
     /// The card showing `id`, docked or floating.

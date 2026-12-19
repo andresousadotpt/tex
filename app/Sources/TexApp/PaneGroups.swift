@@ -29,6 +29,12 @@ enum PaneGroups {
         return rows
     }
 
+    /// Every pane id of `sessions` in sidebar order: sessions in order, each session's rows,
+    /// and a split row's panes in layout order.
+    static func cycleOrder(_ sessions: [Session], groups: [String: [[String]]]) -> [String] {
+        sessions.flatMap { s in rows(s.panes, groups: groups[s.id] ?? []).flatMap { $0.panes.map(\.id) } }
+    }
+
     /// The pane a row stands for: the focused one if it is in the row, else the first.
     static func representative(_ row: Row, focused: String?) -> Pane? {
         row.panes.first { $0.id == focused } ?? row.panes.first

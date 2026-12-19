@@ -181,7 +181,7 @@ enum SidebarFilter {
     }
 
     static func text(_ p: Pane, in s: Session) -> String {
-        [s.name, p.title, p.titleParts.name, Fmt.tildePath(p.cwd), p.command.joined(separator: " ")]
+        [s.name, p.name ?? "", p.title, p.titleParts.name, Fmt.tildePath(p.cwd), p.command.joined(separator: " ")]
             .joined(separator: " ")
     }
 

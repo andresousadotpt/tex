@@ -815,7 +815,15 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         guard lines != 0 else { return }
         scrollAccum -= CGFloat(lines)
         // Wheel up (positive delta) → negative lines = into scrollback.
-        model.send(Req.scroll(p, lines: -lines))
+        // The daemon passes the wheel to a program that tracks the mouse or sits on the
+        // alternate screen (nvim, less, htop), as Ghostty does. ⇧ or copy mode always
+        // scrolls the scrollback.
+        if copyMode != nil || event.modifierFlags.contains(.shift) {
+            model.send(Req.scroll(p, lines: -lines))
+            return
+        }
+        let cell = cellAt(convert(event.locationInWindow, from: nil))
+        model.send(Req.wheel(p, lines: -lines, x: cell.x, y: cell.y, mods: KeyMap.mods(event.modifierFlags)))
     }
 
     // MARK: copy mode

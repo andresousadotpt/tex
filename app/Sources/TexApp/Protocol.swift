@@ -371,6 +371,13 @@ enum Req {
     static func scroll(_ pane: String, lines: Int) -> Msg { ["type": "scroll", "pane_id": pane, "lines": lines] }
     /// `to`: "top" / "bottom".
     static func scroll(_ pane: String, to: String) -> Msg { ["type": "scroll", "pane_id": pane, "to": to] }
+    /// Mouse wheel over cell `x`,`y`: the daemon gives it to a program that tracks the mouse
+    /// or is on the alternate screen, else scrolls the viewport.
+    static func wheel(_ pane: String, lines: Int, x: Int, y: Int, mods: [String]) -> Msg {
+        var o: Msg = ["type": "scroll", "pane_id": pane, "lines": lines, "wheel": true, "x": x, "y": y]
+        if !mods.isEmpty { o["mods"] = mods }
+        return o
+    }
     /// Moves by shell prompts (OSC 133); negative = earlier.
     static func scroll(_ pane: String, prompts: Int) -> Msg { ["type": "scroll", "pane_id": pane, "prompts": prompts] }
     /// Sets the pane's find query ("" ends find). `step`: "next" (older) / "previous" (newer);

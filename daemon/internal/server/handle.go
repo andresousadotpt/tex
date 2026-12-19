@@ -245,7 +245,11 @@ func (s *Server) dispatch(c *Conn, r *proto.Request) {
 			fail(err)
 			return
 		}
-		p.Scroll(r.Lines, r.To, r.Prompts)
+		if r.Wheel && r.To == "" && r.Prompts == 0 && r.Lines != 0 {
+			p.Wheel(r.Lines, r.X, r.Y, r.Mods)
+		} else {
+			p.Scroll(r.Lines, r.To, r.Prompts)
+		}
 
 	case "find":
 		p, err := s.pane(r.PaneID)

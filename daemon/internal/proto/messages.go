@@ -39,6 +39,11 @@ type Request struct {
 	// scroll: To is "top" or "bottom"; Prompts moves by shell prompts (OSC 133).
 	To      string `json:"to,omitempty"`
 	Prompts int    `json:"prompts,omitempty"`
+	// scroll: Wheel marks Lines as coming from a mouse wheel, so the program may
+	// get them instead of the viewport; X/Y is the cell under the pointer.
+	Wheel bool `json:"wheel,omitempty"`
+	X     int  `json:"x,omitempty"`
+	Y     int  `json:"y,omitempty"`
 	// find: Query is the text to find ("" ends find); Step is "next" or "previous".
 	Query string `json:"query,omitempty"`
 	Step  string `json:"step,omitempty"`

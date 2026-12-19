@@ -124,6 +124,7 @@ func buildFixtures(t *testing.T) map[string]any {
 		"requests/scroll":         proto.Request{Type: "scroll", PaneID: "p_91c2", Lines: -5},
 		"requests/scroll_to":      proto.Request{Type: "scroll", PaneID: "p_91c2", To: "top"},
 		"requests/scroll_prompts": proto.Request{Type: "scroll", PaneID: "p_91c2", Prompts: -1},
+		"requests/scroll_wheel":   proto.Request{Type: "scroll", PaneID: "p_91c2", Lines: -3, Wheel: true, X: 12, Y: 5, Mods: []string{"alt"}},
 		"requests/find":           proto.Request{Type: "find", PaneID: "p_91c2", Query: "tex", Step: "next"},
 		"requests/find_index":     proto.Request{Type: "find", PaneID: "p_91c2", Query: "tex", Index: 2},
 		"requests/find_all":       proto.Request{Type: "find_all", ID: id(14), Query: "tex"},

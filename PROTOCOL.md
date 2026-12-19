@@ -101,7 +101,7 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
 | `input` | `pane_id`, `data` (base64 bytes, written to the pty as-is) | none |
 | `key` | `pane_id`, `key`, `mods`, `text?`, `action` | none |
 | `paste` | `pane_id`, `text` | none (bracketed paste applied if the program enabled it) |
-| `scroll` | `pane_id`, `lines` (negative = up into scrollback, `0` = jump to bottom), `to?` (`"top"` / `"bottom"`), `prompts?` (move by shell prompts, negative = earlier) | none, a `screen` event follows |
+| `scroll` | `pane_id`, `lines` (negative = up into scrollback, `0` = jump to bottom), `to?` (`"top"` / `"bottom"`), `prompts?` (move by shell prompts, negative = earlier), `wheel?` (the lines come from a mouse wheel or trackpad), `x?`, `y?` (with `wheel`: the cell under the pointer, 0-based), `mods?` (with `wheel`: as for `key`) | none, a `screen` event follows when the viewport moves |
 | `find` | `pane_id`, `query` (`""` or absent ends find), `step?` (`"next"` = older, `"previous"` = newer), `index?` (select match *n*, 1-based, newest first) | none, a full `screen` event with `find` follows |
 | `find_all` | `query` | `{"type":"find_results","query","results":[FindPaneMatch…]}` |
 | `set_theme` | `theme`: `{"fg","bg","cursor","palette":[16 × "#RRGGBB"]}` | `{"type":"ok"}`; every pane (and every pane created later) uses these terminal colours, and attached clients get a full `screen` event |
@@ -195,6 +195,16 @@ FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
   are joined; `text` is cut at 240 characters).
 - `scroll` with `prompts` needs the shell to mark prompts with OSC 133 (shell
   integration). Without the marks the viewport doesn't move.
+- `scroll` with `wheel` goes where a terminal sends the wheel, as Ghostty does:
+  1. The program turned on mouse tracking (DECSET 9/1000/1002/1003): it gets one
+     wheel-button press per line (button 4 up, 5 down) at `x`,`y`, in the format it
+     asked for (SGR, UTF-8, URxvt, X10).
+  2. Otherwise, on the alternate screen with alternate scroll mode (DECSET 1007, on by
+     default): it gets one ↑ or ↓ key per line (`ESC O A`/`B` in cursor keys mode,
+     `ESC [ A`/`B` otherwise). This is how `less`, `man` and pagers scroll.
+  3. Otherwise the viewport scrolls, as without `wheel`.
+  In cases 1 and 2 the viewport doesn't move and no `screen` event follows the request
+  itself. Clients send plain `scroll` (no `wheel`) to always move the viewport.
 
 ## Behaviour details (v1, as implemented)
 
@@ -209,7 +219,7 @@ FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
 - `input`, `key` and `paste` snap the viewport back to the bottom.
 - Errors for requests that have no reply (`input`, `key`, `paste`, `scroll` on an unknown
   pane) arrive as `{"type":"error","message":…}` without `re`.
-- Not in v1: mouse input, Kitty graphics, OSC 52 clipboard, hyperlinks. The pixel size
+- Not in v1: mouse input other than the wheel (`scroll` with `wheel`), Kitty graphics, OSC 52 clipboard, hyperlinks. The pixel size
   reported to programs is fixed at 8×16 per cell (proposal: optional `cell_w`/`cell_h` on
   `attach`/`resize`).
 

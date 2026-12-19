@@ -143,6 +143,10 @@ final class FixtureTests: XCTestCase {
             case "scroll":
                 if let to = f["to"] as? String { return Req.scroll(pane, to: to) }
                 if let n = f["prompts"] as? Int { return Req.scroll(pane, prompts: n) }
+                if f["wheel"] as? Bool == true {
+                    return Req.wheel(pane, lines: f["lines"] as? Int ?? 0, x: f["x"] as? Int ?? 0,
+                                     y: f["y"] as? Int ?? 0, mods: f["mods"] as? [String] ?? [])
+                }
                 return Req.scroll(pane, lines: f["lines"] as? Int ?? 0)
             case "find": return Req.find(pane, query: f["query"] as? String ?? "", step: f["step"] as? String,
                                          index: f["index"] as? Int)

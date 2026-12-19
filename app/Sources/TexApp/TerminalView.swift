@@ -141,7 +141,11 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         scheduleResize(immediate: true)
     }
 
+    /// (0, 0) until the view has been laid out. A new card joins the window with a zero
+    /// frame, and attaching at that size would shrink the pty to 2×1 and back on every tab
+    /// switch, so the program redraws twice and the pane blinks.
     var attachSize: (cols: Int, rows: Int) {
+        guard bounds.width >= 1, bounds.height >= 1 else { return (0, 0) }
         let w = bounds.width - inset.left - inset.right
         let h = bounds.height - inset.top - inset.bottom
         return (max(2, Int(w / fonts.cellWidth)), max(1, Int(h / fonts.cellHeight)))
@@ -149,8 +153,10 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
 
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
+        let first = frame.size.width < 1 || frame.size.height < 1
         super.setFrameSize(newSize)
-        if changed { scheduleResize(immediate: false) }
+        // The first real size attaches at once; later ones are debounced (live resize).
+        if changed { scheduleResize(immediate: first) }
         positionCopyBadge()
     }
 

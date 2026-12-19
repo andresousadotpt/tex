@@ -53,6 +53,9 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     // Selection in viewport cell coordinates.
     private var selAnchor: (x: Int, y: Int)?
     private var selHead: (x: Int, y: Int)?
+    /// What the last click selects by, and the span it first selected; drags extend by it.
+    private var selUnit: SelectionUnit = .char
+    private var selOrigin: SelectionUnit.Span?
 
     private var scrollAccum: CGFloat = 0
     private var blinkOn = true
@@ -709,19 +712,43 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             needsDisplay = true
             return
         }
-        if event.clickCount == 2 { selectWord(at: c); return }
-        if event.clickCount >= 3 {
-            selAnchor = (0, c.y); selHead = (buffer?.cols ?? 0, c.y); needsDisplay = true; return
-        }
         clearSelection()
+        if event.clickCount >= 2 {
+            // Double-click selects a word, triple-click a line; dragging extends by that unit.
+            selUnit = event.clickCount == 2 ? .word : .line
+            let row = rowChars(c.y)
+            let origin = selUnit.span(at: c.x, y: c.y, row: row)
+            if selUnit == .word, c.x >= row.count || SelectionUnit.isBlank(row[c.x]) {
+                // Double-click on a blank: nothing selected, but a drag still goes by word.
+                selOrigin = (c, c); selAnchor = c; selHead = c
+                return
+            }
+            selOrigin = origin
+            selAnchor = origin.start; selHead = origin.end
+            needsDisplay = true
+            return
+        }
+        selUnit = .char
+        selOrigin = nil
         selAnchor = c
         selHead = c
+    }
+
+    private func rowChars(_ y: Int) -> [String] {
+        guard let buf = buffer else { return [] }
+        return (0..<buf.cols).map { buf.cell($0, y)?.0 ?? " " }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard selAnchor != nil, copyMode == nil else { return }
         let p = convert(event.locationInWindow, from: nil)
         var c = cellAt(p)
+        if selUnit != .char, let origin = selOrigin {
+            let (a, h) = SelectionUnit.extend(origin, to: selUnit.span(at: c.x, y: c.y, row: rowChars(c.y)))
+            selAnchor = a; selHead = h
+            needsDisplay = true
+            return
+        }
         // Include the cell under the pointer when dragging right/down.
         if let a = selAnchor, (c.y > a.y || (c.y == a.y && c.x >= a.x)) { c.x = min(c.x + 1, buffer?.cols ?? c.x + 1) }
         selHead = c
@@ -737,20 +764,9 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         }
     }
 
-    private func selectWord(at c: (x: Int, y: Int)) {
-        guard let buf = buffer else { return }
-        let chars = (0..<buf.cols).map { buf.cell($0, c.y)?.0 ?? " " }
-        guard c.x < chars.count, chars[c.x] != " " else { return }
-        var s = c.x, e = c.x
-        while s > 0 && chars[s - 1] != " " { s -= 1 }
-        while e + 1 < chars.count && chars[e + 1] != " " { e += 1 }
-        selAnchor = (s, c.y); selHead = (e + 1, c.y)
-        needsDisplay = true
-    }
-
     private func clearSelection() {
         if selAnchor != nil { needsDisplay = true }
-        selAnchor = nil; selHead = nil
+        selAnchor = nil; selHead = nil; selOrigin = nil
     }
 
     private func normalizedSelection() -> ((x: Int, y: Int), (x: Int, y: Int))? {

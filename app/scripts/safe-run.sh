@@ -71,6 +71,8 @@ RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/texrun.XXXXXX")"
 export TEX_SOCKET="$RUN_DIR/s.sock"
 export TEX_LOG="$RUN_DIR/texd.log"
 export TEX_BIN="$REPO/build/tex"
+# Dev runs never check for or install updates (Updater.swift).
+export TEX_NO_UPDATES=1
 unset TEX_SPAWNED_BY
 (( GUARD )) && export TEX_SPAWNED_BY=safe-run-guard-check
 (( ${#TEX_SOCKET} < 100 )) || { echo "safe-run: socket path too long: $TEX_SOCKET" >&2; exit 1; }

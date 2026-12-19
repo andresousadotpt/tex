@@ -11,8 +11,12 @@ the root `AGENTS.md` and doesn't repeat it.
 | `Sources/TexApp/SpawnGuard.swift` | Spawn safety: never spawn our own executable (realpath + inode), once per launch, `TEX_SPAWNED_BY`. |
 | `Sources/TexApp/main.swift` | Entry point, plus the dev-only `TEX_UI_DEMO` hook. |
 | `Sources/TexApp/*View*.swift`, `MainWindowController.swift`, … | UI. It follows `design/*.png`. |
-| `Tests/TexAppTests/` | 18 XCTest tests: `SpawnGuardTests` (13) and `FixtureTests` (5, decode `protocol/fixtures/`). |
-| `scripts/bundle.sh` | Builds `build/Tex.app`: the app goes in `Contents/MacOS/Tex`, the CLI in `Contents/Helpers/tex`. |
+| `Sources/TexApp/Shortcuts.swift` | Shortcut table (menu commands + terminal text editing), user overrides in UserDefaults `shortcuts.v1`. Menu items get their keys from it; add new commands there, not as hard-coded key equivalents. |
+| `Sources/TexApp/SettingsView.swift` | Settings window: texd, General, Terminal, Shortcuts (key recorder). |
+| `Tests/TexAppTests/` | 24 XCTest tests: `SpawnGuardTests` (13), `FixtureTests` (5, decode `protocol/fixtures/`), `ShortcutTests` (6). |
+| `Sources/TexApp/Updater.swift` | Sparkle 2 in-app updates (see "Updates (Sparkle)"). |
+| `scripts/bundle.sh` | Builds `build/Tex.app`: the app goes in `Contents/MacOS/Tex`, the CLI in `Contents/Helpers/tex`, Sparkle in `Contents/Frameworks/`. |
+| `scripts/codesign.sh` | Signs the bundle inside-out (Sparkle pieces, `Helpers/tex`, app), no `--deep`. `--runtime` adds hardened runtime + timestamp (Developer ID only). |
 | `scripts/safe-run.sh` | **The only allowed way to launch the app.** |
 | `scripts/mock_texd.py` | Fake daemon for UI work (used by `safe-run.sh -m`). |
 | `scripts/make_icon.sh` | Regenerates `Resources/AppIcon.icns` from `assets/logo/tex-icon.svg`. |
@@ -22,7 +26,7 @@ the root `AGENTS.md` and doesn't repeat it.
 |---|---|
 | Build | `swift build --package-path app` |
 | Tests | `swift test --package-path app` |
-| Bundle | `make app` (or `app/scripts/bundle.sh` once `build/tex` exists). Version comes from `VERSION`, default `0.1.0-dev`. |
+| Bundle | `make app-bundle` (or `app/scripts/bundle.sh` once `build/tex` exists; `make app` also stops the live texd, humans only). Version comes from `VERSION`, default `0.1.0-dev`. |
 | Launch (dev) | `app/scripts/safe-run.sh [-t secs] [-m] [-s "sec:name,…"] [-g]` |
 | Icon | `app/scripts/make_icon.sh` (only when the logo changes) |
 
@@ -39,9 +43,22 @@ the root `AGENTS.md` and doesn't repeat it.
   - It isolates `TEX_SOCKET`/`TEX_LOG`, refuses to start if an app or daemon from this repo is
     already running, kills the process group if more than 3 processes appear, and checks that
     nothing is left afterwards.
-- `TEX_UI_DEMO` (for example `"split;type:ls\n;palette:web"`) scripts UI actions for screenshots
+- `TEX_UI_DEMO` (for example `"split;type:ls\n;palette:web"`, or `settings:shortcuts` to open a Settings page) scripts UI actions for screenshots
   and smoke tests. It is a dev hook only: never rely on it in product code or ship
   behaviour behind it.
+
+## Updates (Sparkle)
+- Sparkle 2 (SwiftPM, pinned in `Package.resolved`). `bundle.sh` copies `Sparkle.framework` from
+  the SwiftPM bin dir into `Contents/Frameworks/` and writes the `SU*` Info.plist keys (feed URL,
+  EdDSA public key, daily automatic checks). Bundle id: `pt.andresousa.tex`.
+- `Updater.swift` starts `SPUStandardUpdaterController` only in a release build running from a
+  `.app` with `SUFeedURL`, and never when `TEX_UI_DEMO` or `TEX_NO_UPDATES` is set
+  (`safe-run.sh` sets `TEX_NO_UPDATES=1`). Never test updates against the real feed.
+- Signing: `CODESIGN_IDENTITY` (default `-`, ad-hoc) is passed to `scripts/codesign.sh`. Releases
+  use the self-signed "Tex Release Signing" identity without hardened runtime. Sparkle accepts an
+  update only if its signature matches the installed app's, so never change that identity.
+- An update replaces Tex.app only; the running texd (and every shell) stays. When texd's version
+  differs from `TexVersion`, the menu bar extra says so and offers "Restart texd…".
 
 ## Rules
 - Never launch the app except through `safe-run.sh`. That excludes `open`, `swift run` and

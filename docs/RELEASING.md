@@ -1,30 +1,75 @@
 # Releasing tex
 
-Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed. The
-workflow:
+Releases are automatic. Every push to `main` runs `.github/workflows/release.yml`, which
+reads the [Conventional Commits](../CONTRIBUTING.md#commit-messages) since the last
+`vX.Y.Z` tag (`scripts/ci/next-version.sh`):
 
-1. **build** (macos-26, Xcode 26.6): fresh checkout, **no caches restored**, Zig installed
-   from a pinned SHA-256 (`scripts/ci/install-zig.sh`), Go from `daemon/go.mod`. It checks
-   that the tag is `vX.Y.Z[-pre]` and that the commit is on `main`, then runs
-   `make app VERSION=X.Y.Z` and `make test` and packages:
-   - `Tex-X.Y.Z-macos-arm64.zip`: the app bundle (ad-hoc signed by `app/scripts/bundle.sh`)
+| Commits since the last tag | Release |
+|---|---|
+| any `feat` | minor (`0.1.0` → `0.2.0`) |
+| `fix` / `perf` only | patch (`0.1.0` → `0.1.1`) |
+| breaking (`!` or `BREAKING CHANGE:`) | major; minor while still `0.x` |
+| only `docs`, `ci`, `chore`, `refactor`, `test`, `build`, `style` | none |
+
+No tag yet → the first release is `0.1.0`. Runs are serialised (`concurrency: release`).
+
+## What a release does
+
+1. **plan** (ubuntu): next version + release notes grouped by type.
+2. **build** (macos-26, Xcode 26.6): fresh checkout, **no caches restored**, Zig from a
+   pinned SHA-256, Go from `daemon/go.mod`; `make app-bundle VERSION=X.Y.Z`, `make test`,
+   `swift test`, then `scripts/ci/package.sh`:
+   - `Tex-X.Y.Z-macos-arm64.zip`: the app bundle (Sparkle embedded)
    - `tex-X.Y.Z-macos-arm64.tar.gz`: the standalone CLI
-2. **sign** (switched **off** for now): Developer ID signing, notarization and stapling.
-   It runs only when the repository variable `APPLE_SIGNING_ENABLED` is `true`.
-3. **publish** (ubuntu): writes `SHA256SUMS`, creates SLSA build-provenance attestations
-   (`actions/attest`), and creates a **draft** GitHub Release with all files.
+3. **self-sign** (environment `release`): signs both with the stable self-signed identity
+   **Tex Release Signing** via `app/scripts/codesign.sh`. Gatekeeper doesn't trust it,
+   but it stays the same across releases, so macOS privacy grants and Sparkle's
+   code-signature check carry over between updates.
+   Replaced by **sign** (Developer ID + notarization, environment `release-signing`)
+   once `APPLE_SIGNING_ENABLED` is `true`; see below.
+4. **publish** (environment `release`): EdDSA-signed Sparkle `appcast.xml`
+   (`scripts/ci/appcast.sh`), `SHA256SUMS`, SLSA provenance attestations, then creates the
+   tag and a published, *latest* GitHub Release.
+5. **homebrew** (environment `release`): writes `Casks/tex.rb` from
+   `packaging/tex.rb.template` and pushes it to
+   [andresousadotpt/homebrew-tap](https://github.com/andresousadotpt/homebrew-tap)
+   (`scripts/ci/update-tap.sh`).
 
-## Cutting a release
+## How users install and update
 
 ```sh
-git switch main && git pull
-git tag -s v0.1.0 -m "tex 0.1.0"    # or -a if you don't sign tags
-git push origin v0.1.0
+brew install --cask andresousadotpt/tap/tex
 ```
 
-Wait for the *Release* workflow, open the draft under *Releases*, edit the notes, and
-publish it. To retry a failed run, delete the draft and the tag, fix the problem on
-`main`, and tag again. Don't reuse a version that was already published.
+The cask has `auto_updates true`: Tex updates itself with Sparkle (menu bar → Check for
+Updates…, plus a daily check). The feed is
+`https://github.com/andresousadotpt/tex/releases/latest/download/appcast.xml`. Sparkle
+only installs an update whose zip matches the EdDSA signature in the appcast, checked
+against `SUPublicEDKey` in the installed app's Info.plist. After an update the old texd
+keeps running so shells survive; the menu bar offers *Restart texd…* to switch to the new
+daemon.
+
+Until the app is notarized, macOS blocks the **first** launch (System Settings → Privacy
+& Security → *Open Anyway*). Sparkle-installed updates don't ask again; `brew upgrade
+--greedy` re-downloads with quarantine and may.
+
+## Secrets (environment `release`, deployable from `main` only)
+
+| Secret | What | If lost or leaked |
+|---|---|---|
+| `SPARKLE_ED_PRIVATE_KEY` | Ed25519 key (PEM) that signs the appcast. Public half: `SUPublicEDKey` in `app/scripts/bundle.sh`. Backup in the owner's login keychain ("tex release: Sparkle EdDSA private key (PEM)"). | **Critical.** Anyone holding it can push updates to every install (if they can also host them). Lost: installed apps can't verify new updates until users reinstall. Rotate: ship a release signed with the *same* code-signing identity and a new `SUPublicEDKey` (Sparkle allows changing one of key/identity at a time). |
+| `TEX_SIGNING_P12_BASE64`, `TEX_SIGNING_P12_PASSWORD` | Self-signed "Tex Release Signing" identity (10 years). | Regenerate (`openssl req -x509 … extendedKeyUsage=codeSigning`); with the EdDSA key unchanged, Sparkle accepts the identity change. Users may need to re-grant privacy permissions once. |
+| `HOMEBREW_TAP_DEPLOY_KEY` | SSH deploy key with write access to the tap only. | Delete it in the tap's *Settings → Deploy keys*, generate a new one, update the secret. |
+
+The `release` tag ruleset blocks moving or deleting `v*` tags (admins can bypass);
+creating tags is allowed so the workflow can tag releases.
+
+## Manual steps
+
+- **Retry a failed release:** fix the cause on `main` with a `fix:` or `ci:` commit. A
+  release that failed before *publish* created no tag, so the next push computes the same
+  version again. If *homebrew* alone failed, re-run that job from the Actions page.
+- **Never reuse a version** that was published; Sparkle and Homebrew cache by version.
 
 Anyone can verify a download:
 
@@ -32,9 +77,6 @@ Anyone can verify a download:
 gh attestation verify Tex-0.1.0-macos-arm64.zip -R andresousadotpt/tex
 shasum -a 256 -c SHA256SUMS
 ```
-
-Until signing is on, the release notes tell users that the build is not notarized and
-how to open it anyway.
 
 ---
 
@@ -107,7 +149,8 @@ The next `v*` tag runs **sign**. It waits for your approval, then:
 
 1. imports the `.p12` into a temporary keychain with a random, masked password
    (`scripts/ci/macos-keychain-setup.sh`);
-2. signs `Contents/Helpers/tex`, then `Tex.app`, with hardened runtime and a secure
+2. signs `Tex.app` inside-out (`app/scripts/codesign.sh --runtime`: the Sparkle.framework
+   pieces, `Contents/Helpers/tex`, then the app), with hardened runtime and a secure
    timestamp. The standalone `tex` is signed the same way;
 3. submits both to `notarytool` with the API key and waits for *Accepted*. On rejection
    it prints the notary log;
@@ -117,7 +160,7 @@ The next `v*` tag runs **sign**. It waits for your approval, then:
    (`scripts/ci/macos-keychain-cleanup.sh`).
 
 Before the first signed release, check locally that the app still works under hardened
-runtime. Sign it yourself with `codesign --options runtime` and run it. Add an
+runtime. Sign it yourself with `app/scripts/codesign.sh build/Tex.app <identity> --runtime` and run it. Add an
 entitlements file only if something breaks.
 
 To switch signing off again, set `APPLE_SIGNING_ENABLED` to `false` or delete it.

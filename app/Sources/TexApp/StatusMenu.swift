@@ -1,7 +1,9 @@
 import AppKit
 
 /// Menu bar extra: tex mark (template), texd header with status + submenu, versions,
-/// sessions, New Session, Check for Updates (disabled), Settings, Quit.
+/// sessions, New Session, Check for Updates, Settings, Quit.
+/// When texd runs an older/newer version than this app (after an in-app update), the versions
+/// block notes it and offers "Restart texd…".
 final class StatusMenuController: NSObject, NSMenuDelegate {
     private let model = AppModel.shared
     private let item: NSStatusItem
@@ -71,6 +73,14 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         v.onCopy = { [weak self] in self?.menu.cancelTracking() }
         versions.view = v
         menu.addItem(versions)
+        if let (daemon, app) = model.daemonVersionMismatch {
+            let note = NSMenuItem(title: "texd \(daemon) · restart to update to \(app)", action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            menu.addItem(note)
+            let restart = NSMenuItem(title: "Restart texd…", action: #selector(restartDaemon(_:)), keyEquivalent: "")
+            restart.target = self
+            menu.addItem(restart)
+        }
         menu.addItem(.separator())
 
         menu.addItem(NSMenuItem.sectionHeader(title: "Sessions"))
@@ -92,17 +102,15 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menu.addItem(new)
         menu.addItem(.separator())
 
-        let upd = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
-        upd.isEnabled = false
-        menu.addItem(upd)
+        menu.addItem(Updater.menuItem())
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(AppDelegate.openSettings(_:)), keyEquivalent: ","))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit tex", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
     private var versionLines: [String] {
-        let app = (Bundle.main.infoDictionary?["TexVersion"] ?? Bundle.main.infoDictionary?["CFBundleShortVersionString"]) as? String ?? "0.1.0-dev"
-        let d = model.hello?.daemonVersion ?? model.status?.version
+        let app = AppModel.bundledVersion ?? "0.1.0-dev"
+        let d = model.daemonVersion
         return ["Tex \(app)", "texd \(d ?? "—")"]
     }
 
@@ -141,28 +149,30 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         NSPasteboard.general.setString("unix://" + texSocketPath(), forType: .string)
     }
 
-    @objc private func openLog(_ sender: Any?) {
-        let p = Self.logPath
-        let url = URL(fileURLWithPath: p)
-        if FileManager.default.fileExists(atPath: p) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } else {
-            NSWorkspace.shared.open(url.deletingLastPathComponent())
-        }
-    }
+    @objc private func openLog(_ sender: Any?) { DaemonActions.openLog() }
 
     @objc private func startDaemon(_ sender: Any?) { model.startDaemon() }
 
-    @objc private func stopDaemon(_ sender: Any?) {
+    @objc private func stopDaemon(_ sender: Any?) { DaemonActions.confirmStop() }
+
+    /// After an app update the running texd is still the old version (by design, shells survive
+    /// updates). Restarting it spawns the daemon bundled with this app (existing stop/start path).
+    @objc private func restartDaemon(_ sender: Any?) {
         NSApp.activate()
         let a = NSAlert()
         a.icon = Logo.appIcon
-        a.messageText = "Stop texd?"
+        a.messageText = "Restart texd?"
         let n = model.totalPanes
-        a.informativeText = "All \(n) pane\(n == 1 ? "" : "s") will be stopped. Tex will not restart texd until you start it again."
-        a.addButton(withTitle: "Stop texd").hasDestructiveAction = true
+        a.informativeText = "Restarting texd ends every running shell (\(n) pane\(n == 1 ? "" : "s")). "
+            + "texd then starts again from this version of Tex."
+        a.addButton(withTitle: "Restart texd").hasDestructiveAction = true
         a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { model.shutdownDaemon {} }
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let model = model
+        model.shutdownDaemon {
+            // Give the old daemon a moment to remove its socket before reconnecting.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.startDaemon() }
+        }
     }
 
     static func dot(_ c: NSColor) -> NSImage {
@@ -171,6 +181,23 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
             NSBezierPath(ovalIn: r.insetBy(dx: 2, dy: 2)).fill()
             return true
         }
+    }
+}
+
+extension AppModel {
+    /// The full app version from Info.plist `TexVersion` (nil outside a bundle, e.g. `swift build`).
+    static var bundledVersion: String? {
+        (Bundle.main.infoDictionary?["TexVersion"] ?? Bundle.main.infoDictionary?["CFBundleShortVersionString"]) as? String
+    }
+
+    var daemonVersion: String? { hello?.daemonVersion ?? status?.version }
+
+    /// (daemon, app) when the connected texd differs from the texd bundled with this app,
+    /// which happens after an in-app update: the old daemon keeps running with its shells.
+    var daemonVersionMismatch: (daemon: String, app: String)? {
+        guard isConnected, let d = daemonVersion, !d.isEmpty,
+              let a = Bundle.main.infoDictionary?["TexVersion"] as? String, d != a else { return nil }
+        return (d, a)
     }
 }
 

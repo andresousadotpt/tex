@@ -19,8 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         if Bundle.main.bundleURL.pathExtension != "app" { NSApp.applicationIconImage = Logo.appIcon }
         NSApp.mainMenu = buildMenu()
+        NotificationCenter.default.addObserver(forName: ShortcutStore.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.updateBiggerAlias()
+        }
         updateStatusItem()
         model.start()
+        Updater.shared.start()
         newWindow(nil)
         NSApp.activate()
         if let demo = ProcessInfo.processInfo.environment["TEX_UI_DEMO"] { runDemo(demo) }
@@ -35,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let (cmd, arg) = step.firstIndex(of: ":").map { (String(step[..<$0]), String(step[step.index(after: $0)...])) } ?? (step, "")
                 switch cmd {
                 case "statusmenu": self.statusController?.open(); return
-                case "settings": self.openSettings(nil); return
+                case "settings": SettingsWindowController.shared.present(page: SettingsPage(rawValue: arg)); return
                 case "closeall": for wc in self.windows { wc.window?.close() }; return
                 case "quit": NSApp.terminate(nil); return
                 default: break
@@ -147,6 +151,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: menus
 
+    private let biggerAlias = NSMenuItem(title: "Bigger", action: #selector(MainWindowController.biggerFont(_:)), keyEquivalent: "+")
+
+    private func updateBiggerAlias() {
+        let isDefault = !ShortcutStore.shared.isCustomized("bigger")
+        let plusTaken = ShortcutStore.shared.owner(of: KeyCombo("+", .command)) != nil
+        biggerAlias.keyEquivalent = isDefault && !plusTaken ? "+" : ""
+        biggerAlias.keyEquivalentModifierMask = .command
+    }
+
     private func buildMenu() -> NSMenu {
         let main = NSMenu()
         func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
@@ -163,34 +176,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return m
         }
 
+        let sc = ShortcutStore.shared
+        func bound(_ id: String, _ title: String? = nil) -> NSMenuItem { sc.menuItem(id, title: title) }
+
         _ = submenu("Tex", [
             item("About Tex", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            Updater.menuItem(),
             .separator(),
-            item("Settings…", #selector(openSettings(_:)), ","),
+            bound("settings"),
             .separator(),
-            item("Hide Tex", #selector(NSApplication.hide(_:)), "h"),
+            bound("hide"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
             .separator(),
-            item("Quit Tex", #selector(NSApplication.terminate(_:)), "q"),
+            bound("quit"),
         ])
 
-        let wc = MainWindowController.self
         _ = submenu("Shell", [
-            item("New Session", #selector(wc.newSession(_:)), "n"),
-            item("New Window", #selector(newWindow(_:)), "n", [.command, .shift]),
-            item("Open Folder…", #selector(wc.openFolder(_:)), "o"),
-            item("New Pane", #selector(wc.newPane(_:)), "t"),
+            bound("new-session"),
+            bound("new-window"),
+            bound("open-folder"),
+            bound("new-pane"),
             .separator(),
-            item("Split Right", #selector(wc.splitRight(_:)), "d"),
-            item("Split Down", #selector(wc.splitDown(_:)), "d", [.command, .shift]),
-            item("Zoom Pane", #selector(wc.toggleZoomPane(_:)), "\r", [.command, .shift]),
-            item("Previous Pane", #selector(wc.focusPreviousPane(_:)), "["),
-            item("Next Pane", #selector(wc.focusNextPane(_:)), "]"),
+            bound("split-right"),
+            bound("split-down"),
+            bound("zoom-pane"),
+            bound("previous-pane"),
+            bound("next-pane"),
             .separator(),
-            item("Rename Session…", #selector(wc.renameCurrentSession(_:))),
-            item("Close Pane", #selector(wc.closePane(_:)), "w"),
-            item("Detach Window", #selector(wc.detachWindow(_:)), "w", [.command, .shift]),
+            bound("rename-session"),
+            bound("close-pane"),
+            bound("detach-window"),
         ])
 
         _ = submenu("Edit", [
@@ -199,22 +215,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Select All", #selector(NSResponder.selectAll(_:)), "a"),
         ])
 
+        // ⌘+ is a hidden alternate for Bigger, kept only while Bigger has its default ⌘=.
+        biggerAlias.isHidden = true
+        biggerAlias.allowsKeyEquivalentWhenHidden = true
+        updateBiggerAlias()
         _ = submenu("View", [
-            item("Hide Sidebar", #selector(wc.toggleTexSidebar(_:)), "s", [.command, .control]),
-            item("Command Palette", #selector(wc.showCommandPalette(_:)), "k"),
+            bound("toggle-sidebar", "Hide Sidebar"),
+            bound("command-palette"),
             .separator(),
-            item("Bigger", #selector(wc.biggerFont(_:)), "+"),
-            item("Bigger", #selector(wc.biggerFont(_:)), "="),
-            item("Smaller", #selector(wc.smallerFont(_:)), "-"),
-            item("Actual Size", #selector(wc.resetFont(_:)), "0"),
+            bound("bigger"),
+            biggerAlias,
+            bound("smaller"),
+            bound("actual-size"),
             .separator(),
-            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+            bound("full-screen", "Enter Full Screen"),
         ])
-        // The duplicate "Bigger" (⌘=) is a hidden alternate so ⌘+ works without shift.
-        if let v = main.item(withTitle: "View")?.submenu, v.items.count > 3 { v.items[3].isHidden = true; v.items[3].allowsKeyEquivalentWhenHidden = true }
 
         let win = submenu("Window", [
-            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            bound("minimize"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
             item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),

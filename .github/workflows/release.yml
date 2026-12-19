@@ -1,16 +1,25 @@
 name: Release
 
-# Tag pushes only. No pull_request / workflow_run / workflow_dispatch: release
-# credentials (attestation OIDC, contents:write, the signing environment) are
-# never reachable from untrusted code. Protect `v*` tags with a ruleset.
+# Releases are cut automatically from Conventional Commits on main
+# (scripts/ci/next-version.sh): feat -> minor, fix/perf -> patch, anything else -> no
+# release. Each release: clean build + tests, code signing, GitHub Release with
+# attestations and a signed Sparkle appcast, then the Homebrew cask in
+# andresousadotpt/homebrew-tap. See docs/RELEASING.md.
+#
+# Only `push` to main. No pull_request / workflow_run / workflow_dispatch, so release
+# credentials (the `release` and `release-signing` environments, contents:write,
+# attestation OIDC) are never reachable from untrusted code. Both environments only
+# accept deployments from main.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions: {}
 
+# One release at a time, in order. A newer push waits; it then sees the tag the
+# previous run created and computes the next version from there.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 env:
@@ -18,15 +27,45 @@ env:
   SWIFT_MAJOR_MINOR: "6.3"
 
 jobs:
+  plan:
+    name: Next version
+    if: github.repository == 'andresousadotpt/tex'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.next.outputs.release }}
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: next
+        run: |
+          set -euo pipefail
+          scripts/ci/next-version.sh "$RUNNER_TEMP/notes.md" | tee -a "$GITHUB_OUTPUT"
+          touch "$RUNNER_TEMP/notes.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.next.outputs.release == 'true'
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes.md
+          retention-days: 7
+          if-no-files-found: error
+
   build:
     name: Build (clean, no caches)
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -35,30 +74,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-
-      - name: Validate tag
-        id: version
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
-            echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH[-pre]"
-            exit 1
-          fi
-          version="${BASH_REMATCH[1]}"
-          # Only release commits that are already on main.
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::tag $TAG points at a commit that is not on main"
-            exit 1
-          fi
-          prerelease=false
-          [[ "$version" == *-* ]] && prerelease=true
-          {
-            echo "version=$version"
-            echo "prerelease=$prerelease"
-          } >> "$GITHUB_OUTPUT"
 
       # Cache-poisoning defence: nothing in this job restores a cache.
       # Zig is fetched fresh and checked against a pinned SHA-256; Go comes
@@ -76,15 +91,17 @@ jobs:
 
       - name: Build
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: make app VERSION="$VERSION"
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: make app-bundle VERSION="$VERSION"
 
       - name: Test
-        run: make test
+        run: |
+          make test
+          swift test --package-path app
 
       - name: Package
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: scripts/ci/package.sh "$VERSION" dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -94,13 +111,85 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # Default signing: a stable self-signed identity ("Tex Release Signing"). Not trusted
+  # by Gatekeeper, but stable across releases, so macOS privacy grants and Sparkle's
+  # code-signature check carry over between updates. Skipped once Developer ID is on.
+  self-sign:
+    name: Sign (self-signed identity)
+    needs: [plan, build]
+    if: vars.APPLE_SIGNING_ENABLED != 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      # No harden-runner or other third-party code while the key is on the runner.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-unsigned
+          path: ${{ runner.temp }}/in
+
+      - name: Import signing identity
+        env:
+          P12_BASE64: ${{ secrets.TEX_SIGNING_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.TEX_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/tex-signing.keychain-db"
+          kcpass="$(uuidgen)"
+          umask 077
+          printf '%s' "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cs.p12"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 1800 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          security import "$RUNNER_TEMP/cs.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/cs.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" >/dev/null
+          # A self-signed identity is only found by name when its keychain is searched.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+
+      - name: Sign app and CLI
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          in="$RUNNER_TEMP/in"; work="$RUNNER_TEMP/work"; mkdir -p "$work/cli" dist
+          ditto -x -k "$in/Tex-${VERSION}-macos-arm64.zip" "$work"
+          app/scripts/codesign.sh "$work/Tex.app" "Tex Release Signing"
+          codesign -dvv "$work/Tex.app" 2>&1 | grep -E '^(Authority|Identifier)='
+          ditto -c -k --sequesterRsrc --keepParent "$work/Tex.app" "dist/Tex-${VERSION}-macos-arm64.zip"
+
+          tar -xzf "$in/tex-${VERSION}-macos-arm64.tar.gz" -C "$work/cli"
+          codesign --force -s "Tex Release Signing" -i pt.andresousa.tex.cli "$work/cli/tex"
+          codesign --verify --strict "$work/cli/tex"
+          COPYFILE_DISABLE=1 tar -C "$work/cli" --uid 0 --gid 0 --uname root --gname wheel \
+            -czf "dist/tex-${VERSION}-macos-arm64.tar.gz" tex
+          ls -l dist
+
+      - name: Remove signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/tex-signing.keychain-db" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-signed
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
   # Developer ID signing + notarization. OFF until the repo variable
   # APPLE_SIGNING_ENABLED is 'true'. Secrets live only in the protected
-  # `release-signing` environment (required reviewers, v* tags only), so no
+  # `release-signing` environment (required reviewer, main only), so no
   # other job or workflow can read them. See docs/RELEASING.md.
   sign:
-    name: Sign and notarize
-    needs: build
+    name: Sign and notarize (Developer ID)
+    needs: [plan, build]
     if: vars.APPLE_SIGNING_ENABLED == 'true'
     runs-on: macos-26
     timeout-minutes: 90
@@ -128,7 +217,7 @@ jobs:
 
       - name: Sign, notarize, staple
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           NOTARY_API_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_API_KEY_P8_BASE64 }}
           NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
           NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
@@ -146,26 +235,49 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Checksums, attestations, draft release
-    needs: [build, sign]
-    # Run when signing succeeded, or was switched off (skipped).
+    name: GitHub Release + appcast
+    needs: [plan, self-sign, sign]
+    # Exactly one signing job runs; the other is skipped.
     if: >-
-      always() &&
-      needs.build.result == 'success' &&
-      (needs.sign.result == 'success' || needs.sign.result == 'skipped')
+      always() && needs.plan.outputs.release == 'true' &&
+      ((needs.self-sign.result == 'success' && needs.sign.result == 'skipped') ||
+       (needs.sign.result == 'success' && needs.self-sign.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: release
     permissions:
-      contents: write      # create the draft release
+      contents: write      # create the tag + release
       id-token: write      # Sigstore certificate for attestations
       attestations: write  # store attestations
     steps:
       # No harden-runner: its `token` input defaults to github.token, which is
       # contents:write here. Keep the write token to first-party actions.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.sign.result == 'success' && 'dist-signed' || 'dist-unsigned' }}
+          name: dist-signed
           path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes
+
+      - name: Sparkle appcast (EdDSA-signed)
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/sparkle_ed.pem"
+          printf '%s\n' "$SPARKLE_ED_PRIVATE_KEY" > "$key"
+          trap 'rm -f "$key"' EXIT
+          SPARKLE_ED_KEY_FILE="$key" scripts/ci/appcast.sh "$VERSION" \
+            "dist/Tex-${VERSION}-macos-arm64.zip" dist/appcast.xml
 
       - name: SHA-256 checksums
         working-directory: dist
@@ -183,31 +295,68 @@ jobs:
             dist/*.zip
             dist/*.tar.gz
 
-      - name: Create draft release
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
-          SIGNED: ${{ needs.sign.result == 'success' }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          NOTARIZED: ${{ needs.sign.result == 'success' }}
         run: |
           set -euo pipefail
-          notes="$RUNNER_TEMP/notes.md"
+          notes="$RUNNER_TEMP/release-notes.md"
           {
-            if [[ "$SIGNED" == "true" ]]; then
-              echo "Signed with Developer ID and notarized by Apple."
-            else
-              echo "**Not notarized.** This build is ad-hoc signed. macOS will block it on first launch;"
-              echo "right-click Tex.app and choose Open, or run \`xattr -dr com.apple.quarantine Tex.app\`."
-            fi
-            echo
-            echo "Verify provenance:"
+            cat "$RUNNER_TEMP/notes/notes.md"
+            echo "### Install"
             echo
             echo '```sh'
-            echo "gh attestation verify Tex-*-macos-arm64.zip -R $GH_REPO"
+            echo "brew install --cask andresousadotpt/tap/tex"
+            echo '```'
+            echo
+            echo "Already installed? Tex updates itself: menu bar → **Check for Updates…**."
+            echo
+            if [[ "$NOTARIZED" != "true" ]]; then
+              echo "> **Not notarized yet.** macOS blocks the first launch: System Settings →"
+              echo "> Privacy & Security → **Open Anyway**. Updates installed by Tex itself don't ask again."
+              echo
+            fi
+            echo "<details><summary>Verify this download</summary>"
+            echo
+            echo '```sh'
+            echo "gh attestation verify Tex-${VERSION}-macos-arm64.zip -R $GH_REPO"
             echo "shasum -a 256 -c SHA256SUMS"
             echo '```'
+            echo "</details>"
           } > "$notes"
-          flags=(--draft --verify-tag --title "$TAG" --notes-file "$notes" --generate-notes)
-          [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
-          gh release create "$TAG" "${flags[@]}" dist/*
+          gh release create "v${VERSION}" dist/* \
+            --target "$GITHUB_SHA" --title "tex ${VERSION}" --notes-file "$notes" --latest
+
+  homebrew:
+    name: Update Homebrew cask
+    needs: [plan, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-signed
+          path: dist
+
+      # Deploy key with write access to andresousadotpt/homebrew-tap only.
+      - name: Push Casks/tex.rb
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/tap_key"
+          printf '%s\n' "$TAP_DEPLOY_KEY" > "$key"
+          trap 'rm -f "$key"' EXIT
+          TAP_DEPLOY_KEY_FILE="$key" scripts/ci/update-tap.sh "$VERSION" "dist/Tex-${VERSION}-macos-arm64.zip"

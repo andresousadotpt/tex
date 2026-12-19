@@ -49,11 +49,25 @@ tex attach ┴── ~/Library/Application Support/tex/tex.sock  (PROTOCOL.md)
 | `design/` | Mockups the app follows: `tex-mockups.figcraft` (FigCraft source) + PNG exports. Update with `scripts/dev/sync-design.sh`. |
 | `protocol/fixtures/` | Golden protocol messages that both the daemon and the app test against. |
 
+## Install
+
+```sh
+brew install --cask andresousadotpt/tap/tex
+```
+
+Tex is not notarized, so macOS blocks its first launch. Open System Settings → Privacy &
+Security and click **Open Anyway** once. After that, Tex updates itself: menu bar → **Check
+for Updates…** (it also checks daily). An update replaces the app only; your running shells
+keep going in the old `texd` until you restart it from the menu bar.
+
+The cask also links the `tex` CLI into `/opt/homebrew/bin`. If you use MacTeX, that `tex`
+may shadow TeX's `tex` command, depending on the order of your `PATH`.
+
 ## Build
 
 ```sh
 make daemon     # → build/tex           (needs Go 1.26, Zig 0.17.1, CMake)
-make app        # → build/Tex.app       (CLI bundled at Contents/Helpers/tex)
+make app        # → build/Tex.app (CLI at Contents/Helpers/tex), then stops texd so a relaunch picks up the new one
 make test       # daemon tests (+ swift test --package-path app)
 make e2e        # throwaway daemon on a temp socket: new / ls / status / stop
 make run        # build both and open the app

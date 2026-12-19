@@ -14,6 +14,8 @@
 set -euo pipefail
 umask 077
 
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+
 SIGNING_WORKDIR="${SIGNING_WORKDIR:-${RUNNER_TEMP:?}/tex-signing}"
 
 version="${1:?usage: macos-sign-notarize.sh <version> <in-dir> <out-dir>}"
@@ -58,10 +60,9 @@ ditto -x -k "$in_dir/$app_zip" "$work/app"
 app="$work/app/Tex.app"
 [[ -d "$app" ]] || { echo "sign: Tex.app not found in $app_zip" >&2; exit 1; }
 
-# Inside-out: nested executables first, then the bundle. No --deep.
-sign "$app/Contents/Helpers/tex"
-sign "$app"
-codesign --verify --strict --deep --verbose=2 "$app"
+# Inside-out (Sparkle.framework pieces, Helpers/tex, then the bundle), no --deep,
+# hardened runtime + timestamp; codesign.sh also verifies the result.
+CODESIGN_KEYCHAIN="$TEX_KEYCHAIN" "$repo/app/scripts/codesign.sh" "$app" "$TEX_SIGNING_IDENTITY" --runtime
 
 ditto -c -k --sequesterRsrc --keepParent "$app" "$work/notarize-app.zip"
 notarize "$work/notarize-app.zip"

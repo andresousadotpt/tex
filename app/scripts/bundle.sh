@@ -52,6 +52,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>A command running in one of your Tex shells wants to use your Documents folder.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>A command running in one of your Tex shells wants to use your Desktop folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>A command running in one of your Tex shells wants to use your Downloads folder.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>A command running in one of your Tex shells wants to use a removable volume.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>A command running in one of your Tex shells wants to use a network volume.</string>
+  <key>NSAppleEventsUsageDescription</key><string>A command running in one of your Tex shells wants to control another app.</string>
   <key>SUFeedURL</key><string>https://github.com/andresousadotpt/tex/releases/latest/download/appcast.xml</string>
   <key>SUPublicEDKey</key><string>q7yFtV9GCkkOjz/deQOxANkWNO8M1QhzGzIuQubDsmA=</string>
   <key>SUEnableAutomaticChecks</key><true/>

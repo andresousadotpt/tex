@@ -63,6 +63,16 @@ keep going in the old `texd` until you restart it from the menu bar.
 The cask also links the `tex` CLI into `/opt/homebrew/bin`. If you use MacTeX, that `tex`
 may shadow TeX's `tex` command, depending on the order of your `PATH`.
 
+### Full Disk Access (optional)
+
+macOS asks on behalf of Tex whenever a command in one of your shells touches a protected
+folder (Documents, Desktop, Downloads, iCloud Drive, external or network volumes), and some
+places (Mail, other apps' data) just fail with "Operation not permitted". Giving Tex Full
+Disk Access stops both. Tex offers this once at first launch, and you can do it any time
+from Settings → General → **Full Disk Access**, which opens the right System Settings list
+and shows a Tex icon you can drag into it. Tex never reads your files itself. If you start
+`texd` from another terminal instead (`tex daemon`), that terminal's access applies.
+
 ## Build
 
 ```sh

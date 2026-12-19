@@ -19,7 +19,7 @@ over a Unix socket. Shells keep running after the app quits, by design.
 | `scripts/dev/e2e.sh` | End-to-end check on a throwaway daemon (`make e2e`). |
 | `scripts/ci/`, `.github/`, `docs/CI.md`, `docs/RELEASING.md` | CI and release. Don't duplicate them; read them. |
 | `SECURITY.md` | How to report vulnerabilities. |
-| `design/`, `assets/` | Mockups the app follows; logos. |
+| `design/`, `assets/` | Mockups the app follows (`tex-mockups.figcraft` is the FigCraft source; refresh with `FIGCRAFT_DIR=… scripts/dev/sync-design.sh`); logos. |
 
 ## Toolchain
 macOS 15+, Go per `daemon/go.mod`, Zig 0.17.1, CMake, Swift 6.3 (Xcode 26 or CLT). Don't

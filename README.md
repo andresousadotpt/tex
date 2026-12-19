@@ -46,7 +46,7 @@ tex attach ┴── ~/Library/Application Support/tex/tex.sock  (PROTOCOL.md)
 | `daemon/` | Go module: the `tex` binary (`tex daemon`, `tex ls`, `tex attach`, …). |
 | `app/` | Swift package: `Tex.app` (AppKit), plus `scripts/bundle.sh` to build the `.app`. |
 | `assets/logo/` | App icon and marks. |
-| `design/` | Mockup exports the app follows. |
+| `design/` | Mockups the app follows: `tex-mockups.figcraft` (FigCraft source) + PNG exports. Update with `scripts/dev/sync-design.sh`. |
 | `protocol/fixtures/` | Golden protocol messages that both the daemon and the app test against. |
 
 ## Build

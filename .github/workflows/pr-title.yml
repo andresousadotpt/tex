@@ -1,0 +1,35 @@
+name: PR title
+
+# PRs are squash-merged, so the PR title becomes the commit message on main, and
+# releases are derived from those messages. Re-runs when the title is edited.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    name: Conventional commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      # Base branch's checker only: never run a script from the PR head for this check.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: scripts/ci/check-commits.sh
+          sparse-checkout-cone-mode: false
+      - env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: scripts/ci/check-commits.sh --title "$PR_TITLE"

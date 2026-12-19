@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Enforce Conventional Commits locally. Enable once per clone with: make setup
+exec "$(git rev-parse --show-toplevel)/scripts/ci/check-commits.sh" --message-file "$1"

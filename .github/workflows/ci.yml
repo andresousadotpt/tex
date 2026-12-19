@@ -167,10 +167,39 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  # Releases are derived from commit messages, so enforce Conventional Commits.
+  # Direct pushes to main skip PRs: check every new commit in the pushed range.
+  # PR titles (which become the squash commit) are checked by pr-title.yml.
+  commits:
+    name: Commit messages
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PUSH_BEFORE" || "$PUSH_BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            echo "New branch or unknown base: checking HEAD only."
+            scripts/ci/check-commits.sh --range HEAD~1..HEAD
+          else
+            scripts/ci/check-commits.sh --range "${PUSH_BEFORE}..HEAD"
+          fi
+
   # Single required status check for branch protection.
   ci-ok:
     name: CI OK
-    needs: [changes, workflow-lint, build]
+    needs: [changes, workflow-lint, commits, build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

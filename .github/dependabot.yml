@@ -13,6 +13,7 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "ci"
+      include: "scope"
 
   - package-ecosystem: gomod
     directory: /daemon
@@ -25,7 +26,8 @@ updates:
       go:
         patterns: ["*"]
     commit-message:
-      prefix: "deps(go)"
+      prefix: "build"
+      include: "scope"
 
   - package-ecosystem: swift
     directory: /app
@@ -38,4 +40,5 @@ updates:
       swift:
         patterns: ["*"]
     commit-message:
-      prefix: "deps(swift)"
+      prefix: "build"
+      include: "scope"

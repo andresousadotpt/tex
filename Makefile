@@ -1,7 +1,12 @@
-.PHONY: daemon app run clean test e2e
+.PHONY: setup daemon app run clean test e2e
 
 VERSION ?= 0.1.0-dev
 export VERSION
+
+# One-time per clone: enable the repo git hooks (Conventional Commits check).
+setup:
+	git config core.hooksPath .githooks
+	@echo "git hooks enabled (.githooks)"
 
 daemon:
 	$(MAKE) -C daemon build OUT=$(CURDIR)/build/tex

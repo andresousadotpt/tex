@@ -105,3 +105,18 @@ executable, and spawning is guarded once per launch by `TEX_SPAWNED_BY`.
 
 ## Git
 This repo defines no branch workflow. Commit or push only when the human asks.
+
+Every commit message (and every PR title, which becomes the squash commit) follows
+[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), because releases
+and the changelog are derived from them:
+
+```
+<type>(<scope>): <description>        # header ≤ 100 chars, lowercase start, no final period
+```
+- Types: `feat` (minor bump), `fix` / `perf` (patch), `refactor`, `docs`, `test`, `build`,
+  `ci`, `chore`, `style`, `revert`. Breaking change: `!` after the type/scope and a
+  `BREAKING CHANGE:` footer.
+- Scopes: `daemon`, `cli`, `app`, `protocol`, `ci`, `docs`, `design`, `deps`, `release`.
+  A protocol change is `feat(protocol)!` unless it is purely additive.
+- Check: `scripts/ci/check-commits.sh --title "<header>"`. `make setup` installs the
+  `commit-msg` hook; CI checks pushed commits and PR titles.

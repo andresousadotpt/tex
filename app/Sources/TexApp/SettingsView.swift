@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Settings window (⌘,): texd, General, Terminal, Shortcuts. Follows design/tex-v2-0{6,7,8}-settings-*.png.
+/// Settings window (⌘,): General (opens first), texd, Appearance, Terminal, Shortcuts. Follows design/tex-v2-0{6,7,8}-settings-*.png.
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
@@ -39,16 +39,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             SettingsPage.pending = page // read on first appearance, before the view observes
             NotificationCenter.default.post(name: SettingsPage.show, object: page)
         }
+        NSApp.setActivationPolicy(.regular) // "Menu bar only" shows the Dock icon while a window is open
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
-    func windowWillClose(_ n: Notification) { KeyRecorder.shared.stop() }
+    func windowWillClose(_ n: Notification) {
+        KeyRecorder.shared.stop()
+        DispatchQueue.main.async { (NSApp.delegate as? AppDelegate)?.updateActivationPolicy() }
+    }
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case texd, general, appearance, terminal, shortcuts
+    case general, texd, appearance, terminal, shortcuts, notifications
     static let show = Notification.Name("TexSettingsShowPage")
     static var pending: SettingsPage?
     var id: String { rawValue }
@@ -60,6 +64,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: return "Appearance"
         case .terminal: return "Terminal"
         case .shortcuts: return "Shortcuts"
+        case .notifications: return "Notifications"
         }
     }
 
@@ -68,11 +73,18 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .texd: return ["daemon", "server", "socket", "log", "stop", "restart", "pid", "engine", "panes"]
         case .appearance: return ["theme", "colors", "colours", "rex", "glass", "classic", "interface style", "translucent", "blur",
-                                  "contrast", "selection", "corners", "padding", "dim", "unfocused", "opacity"]
-        case .general: return ["menu bar", "status", "updates", "check for updates", "sparkle", "version", "full disk access", "privacy", "permissions", "files", "folders"]
+                                  "contrast", "selection", "corners", "padding", "dim", "unfocused", "opacity",
+                                  "focus follows mouse", "hover", "pointer", "autobalance", "balance", "splits", "even",
+                                  "highlight", "active pane", "border", "accent"]
+        case .general: return ["menu bar", "status", "dock", "app icon", "menu bar only", "dock only", "login", "open at login",
+                                "launch", "startup", "start", "window", "updates", "check for updates", "sparkle", "version", "full disk access", "privacy", "permissions", "files", "folders"]
         case .terminal: return ["font", "size", "weight", "spacing", "line height", "ligatures", "cursor", "blink", "bar",
                                 "underline", "block", "thickness", "smooth", "shader", "trail", "glow", "option", "meta", "alt",
-                                "keyboard", "text editing", "word"]
+                                "keyboard", "text editing", "word", "compose", "left", "right", "selection",
+                                "copy on selection", "clipboard", "new sessions", "default folder", "directory",
+                                "working directory", "shell", "login shell", "command"]
+        case .notifications: return ["program activity", "alerts", "banner", "dock", "badge", "sound", "bell", "done",
+                                     "finished", "attention", "error", "exit", "activity", "sidebar", "agents"]
         case .shortcuts: return ["keys", "keyboard", "bindings", "hotkeys"] + ShortcutStore.shared.actions.map(\.title)
         }
     }
@@ -87,7 +99,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 // MARK: - root
 
 struct SettingsView: View {
-    @State private var page: SettingsPage = .texd
+    @State private var page: SettingsPage = .general
     @State private var search = ""
 
     private var visiblePages: [SettingsPage] { SettingsPage.allCases.filter { $0.matches(search) } }
@@ -131,6 +143,7 @@ struct SettingsView: View {
                     case .appearance: AppearancePage()
                     case .terminal: TerminalPage()
                     case .shortcuts: ShortcutsPage()
+                    case .notifications: NotificationsPage()
                     }
                 }
                 .padding(.horizontal, 24)
@@ -250,6 +263,8 @@ private struct PageIcon: View {
                 Text(">_").font(.custom("JetBrains Mono", size: size * 0.45).bold()).foregroundStyle(Color.texSecondary)
             case .shortcuts:
                 Image(systemName: "command").font(.system(size: size * 0.55)).foregroundStyle(Color.texSecondary)
+            case .notifications:
+                Image(systemName: "bell").font(.system(size: size * 0.55)).foregroundStyle(Color.texSecondary)
             }
         }
         .frame(width: size, height: size)
@@ -667,6 +682,44 @@ private struct TerminalLookSections: View {
                         .disabled(!s.dimUnfocused).opacity(s.dimUnfocused ? 1 : 0.5)
                 }
             }
+            PaneBehaviorSections()
+        }
+    }
+}
+
+/// Binding to one pane behaviour setting; writes go through `PaneBehavior.update`.
+private func behavior<V>(_ kp: WritableKeyPath<PaneBehaviorSettings, V>) -> Binding<V> {
+    Binding(get: { PaneBehavior.shared.settings[keyPath: kp] },
+            set: { v in PaneBehavior.shared.update { $0[keyPath: kp] = v } })
+}
+
+/// Appearance › Active Pane and Splits & Focus (Rex's Interface pane behaviour; app-side).
+private struct PaneBehaviorSections: View {
+    var body: some View {
+        let b = PaneBehavior.shared.settings
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Active pane").padding(.top, 6)
+            SettingsGroup {
+                SettingsRow(title: "Highlight active pane",
+                            subtitle: "Draws an accent edge around the focused pane when a window shows more than one.") {
+                    Toggle("", isOn: behavior(\.highlightActivePane)).toggleStyle(TexToggleStyle())
+                }
+                SettingsRow(title: "Highlight opacity") {
+                    ValueSlider(value: behavior(\.highlightOpacity), range: PaneBehaviorSettings.highlightOpacityRange,
+                                step: 0.05) { "\(Int(($0 * 100).rounded()))%" }
+                        .disabled(!b.highlightActivePane).opacity(b.highlightActivePane ? 1 : 0.5)
+                }
+            }
+            SectionTitle("Splits & Focus").padding(.top, 6)
+            SettingsGroup {
+                SettingsRow(title: "Focus follows mouse", subtitle: "Focus a pane when the pointer moves over it.") {
+                    Toggle("", isOn: behavior(\.focusFollowsMouse)).toggleStyle(TexToggleStyle())
+                }
+                SettingsRow(title: "Autobalance splits",
+                            subtitle: "Evens out a window's panes when one opens or closes. Dragged dividers stay put.") {
+                    Toggle("", isOn: behavior(\.autobalanceSplits)).toggleStyle(TexToggleStyle())
+                }
+            }
         }
     }
 }
@@ -766,19 +819,31 @@ private struct StyleTile: View {
 }
 
 private struct GeneralPage: View {
-    @AppStorage("showMenuBar") private var showMenuBar = true
+    @AppStorage(GeneralPrefs.appIconKey) private var appIcon: AppIconVisibility = .dockAndMenuBar
+    @AppStorage(GeneralPrefs.showWindowAtLaunchKey) private var showWindowAtLaunch = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            UpdatesGroup()
+            SectionTitle("Startup").padding(.top, 6)
             SettingsGroup {
-                SettingsRow(title: "Show in menu bar",
-                            subtitle: "Keeps a tex menu in the menu bar, so you can reach sessions with no window open.") {
-                    Toggle("", isOn: $showMenuBar).toggleStyle(TexToggleStyle())
+                LoginItemRow()
+                SettingsRow(title: "Show a window when Tex opens",
+                            subtitle: "Automatically open a window when Tex launches.") {
+                    Toggle("", isOn: $showWindowAtLaunch).toggleStyle(TexToggleStyle())
                 }
             }
-            .onChange(of: showMenuBar) { (NSApp.delegate as? AppDelegate)?.updateStatusItem() }
-            SectionTitle("Updates").padding(.top, 6)
-            UpdatesGroup()
+            if !LoginItem.isSupported() {
+                Footnote("Open at login is not available in development builds.")
+            }
+            SectionTitle("Dock and Menu Bar").padding(.top, 6)
+            SettingsGroup {
+                SettingsRow(title: "Show app icon",
+                            subtitle: "With Menu bar only, the Dock icon is hidden only while all Tex windows are closed.") {
+                    MenuPicker(options: AppIconVisibility.allCases, label: \.title, selection: $appIcon, width: 170)
+                }
+            }
+            .onChange(of: appIcon) { (NSApp.delegate as? AppDelegate)?.updateStatusItem() }
             SectionTitle("Privacy").padding(.top, 6)
             SettingsGroup { FullDiskAccessRow() }
             Footnote("Commands in your shells ask macOS for access as Tex. Tex never reads your files itself.")
@@ -786,7 +851,35 @@ private struct GeneralPage: View {
     }
 }
 
-/// Automatic update checks (Sparkle) and a manual "Check Now".
+/// "Open Tex at login" (SMAppService). Disabled outside a real Tex.app bundle.
+private struct LoginItemRow: View {
+    @State private var state = LoginItem.state
+
+    var body: some View {
+        SettingsRow(title: "Open Tex at login", subtitle: "Open Tex when you log in to this Mac.") {
+            HStack(spacing: 10) {
+                if state == .requiresApproval {
+                    LinkButton(title: "Open Login Items") { LoginItem.openSystemSettings() }
+                }
+                Toggle("", isOn: isOn).toggleStyle(TexToggleStyle())
+                    .disabled(state == .unavailable).opacity(state == .unavailable ? 0.5 : 1)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            state = LoginItem.state
+        }
+    }
+
+    private var isOn: Binding<Bool> {
+        Binding(get: { state == .enabled || state == .requiresApproval },
+                set: { on in
+                    do { try LoginItem.setEnabled(on) } catch { NSLog("tex: login item: \(error.localizedDescription)") }
+                    state = LoginItem.state
+                })
+    }
+}
+
+/// Version card (Rex-style) with "Check Now", plus automatic update checks (Sparkle).
 private struct UpdatesGroup: View {
     @State private var autoCheck = Updater.shared.automaticallyChecks
     @State private var lastCheck = Updater.shared.lastCheckDate
@@ -796,20 +889,12 @@ private struct UpdatesGroup: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            versionCard
             SettingsGroup {
                 SettingsRow(title: "Check for updates automatically",
                             subtitle: "Looks for a new version of Tex once a day. Updating replaces Tex.app only; your shells keep running.") {
                     Toggle("", isOn: $autoCheck).toggleStyle(TexToggleStyle())
                         .disabled(!available).opacity(available ? 1 : 0.5)
-                }
-                SettingsRow(title: "Version \(appVersion)", subtitle: lastCheckText) {
-                    HStack(spacing: 10) {
-                        if let status = statusText {
-                            Text(status.text).font(.system(size: 12)).foregroundStyle(status.color)
-                        }
-                        PillButton(title: "Check Now") { checkNow() }
-                            .disabled(!available || checking).opacity(available && !checking ? 1 : 0.5)
-                    }
                 }
             }
             .onChange(of: autoCheck) { Updater.shared.automaticallyChecks = autoCheck }
@@ -820,6 +905,27 @@ private struct UpdatesGroup: View {
                 Footnote("Updates are off in this build (development or unbundled run).")
             }
         }
+    }
+
+    private var versionCard: some View {
+        HStack(spacing: 14) {
+            Image(nsImage: Logo.appIcon).resizable().scaledToFit().frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Tex \(appVersion)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.texBright)
+                Text(lastCheckText).font(.system(size: 12)).foregroundStyle(Color.texSecondary)
+            }
+            Spacer()
+            if let status = statusText {
+                Text(status.text).font(.system(size: 12)).foregroundStyle(status.color)
+            }
+            PillButton(title: "Check Now") { checkNow() }
+                .disabled(!available || checking).opacity(available && !checking ? 1 : 0.5)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 76)
+        .background(Color.texGroup)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.texBorder))
     }
 
     private func checkNow() {
@@ -900,6 +1006,7 @@ private struct TerminalPage: View {
     @State private var family = TerminalFonts.shared.family
     @State private var textEditing = ShortcutStore.textEditingEnabled
     @State private var optionKey = TerminalPrefs.optionKey
+    @State private var copyOnSelection = TerminalPrefs.copyOnSelection
     @State private var families: [String] = []
 
     var body: some View {
@@ -935,17 +1042,27 @@ private struct TerminalPage: View {
                     Toggle("", isOn: $textEditing).toggleStyle(TexToggleStyle())
                 }
                 SettingsRow(title: "Option key",
-                            subtitle: "As Meta, ⌥B ⌥F ⌥D reach the shell instead of typing ∫ ƒ ∂.") {
-                    Segmented(options: TerminalPrefs.OptionKey.allCases, label: { $0.label }, selection: $optionKey)
+                            subtitle: "As Alt, ⌥B ⌥F ⌥D reach the shell instead of typing ∫ ƒ ∂.") {
+                    MenuPicker(options: TerminalPrefs.OptionKey.allCases, label: { $0.label },
+                               selection: $optionKey, width: 180)
                 }
             }
             Footnote("Change or clear any of these keys in Shortcuts → Text editing.")
+            SectionTitle("Selection").padding(.top, 6)
+            SettingsGroup {
+                SettingsRow(title: "Copy on selection", subtitle: "Copy text to the clipboard as soon as you select it.") {
+                    Toggle("", isOn: $copyOnSelection).toggleStyle(TexToggleStyle())
+                }
+            }
+            SectionTitle("New sessions").padding(.top, 6)
+            NewSessionsGroup()
         }
         .onAppear { if families.isEmpty { families = TerminalFonts.monospacedFamilies() } }
         .onChange(of: fontSize) { TerminalFonts.shared.setSize(CGFloat(fontSize)) }
         .onChange(of: family) { TerminalFonts.shared.setFamily(family) }
         .onChange(of: textEditing) { ShortcutStore.textEditingEnabled = textEditing }
         .onChange(of: optionKey) { TerminalPrefs.optionKey = optionKey }
+        .onChange(of: copyOnSelection) { TerminalPrefs.copyOnSelection = copyOnSelection }
         .onReceive(NotificationCenter.default.publisher(for: TerminalFonts.changed)) { _ in
             fontSize = Double(TerminalFonts.shared.size)
         }
@@ -956,6 +1073,48 @@ private struct TerminalPage: View {
             Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.texRow)
                 .frame(width: 23, height: 22).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+/// Terminal › New sessions: default folder (empty = home) and shell (empty = default login shell).
+private struct NewSessionsGroup: View {
+    @State private var folder = TerminalPrefs.defaultDirectory
+    @State private var shell = TerminalPrefs.shell
+
+    var body: some View {
+        SettingsGroup {
+            SettingsRow(title: "Default folder for new sessions", subtitle: folderSubtitle) {
+                if !folder.isEmpty { LinkButton(title: "Use Home") { folder = "" } }
+                PillButton(title: "Choose…") { choose() }
+            }
+            SettingsRow(title: "Shell", subtitle: "Choose the command run when a new terminal opens.") {
+                TextField("", text: $shell, prompt: Text("Default login shell").foregroundStyle(Color.texMuted))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Color.texPrimary)
+                    .padding(.horizontal, 8).frame(width: 200, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.texField))
+            }
+        }
+        .onChange(of: folder) { TerminalPrefs.defaultDirectory = folder }
+        .onChange(of: shell) { TerminalPrefs.shell = shell.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private var folderSubtitle: String {
+        if folder.isEmpty { return "~ (home)" }
+        let path = (folder as NSString).expandingTildeInPath
+        let shown = (path as NSString).abbreviatingWithTildeInPath
+        return TerminalPrefs.isDirectory(path) ? shown : "\(shown) (not found, using ~)"
+    }
+
+    private func choose() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.allowsMultipleSelection = false
+        p.prompt = "Choose"
+        p.directoryURL = URL(fileURLWithPath: folder.isEmpty ? NSHomeDirectory() : (folder as NSString).expandingTildeInPath)
+        if p.runModal() == .OK, let url = p.url { folder = (url.path as NSString).abbreviatingWithTildeInPath }
     }
 }
 
@@ -1217,4 +1376,84 @@ private struct KeyChip: View {
         .buttonStyle(.plain)
         .help(recording ? "Press keys · Esc cancels · ⌫ clears" : "Click to record a new shortcut")
     }
+}
+
+// MARK: - notifications
+
+/// Binding to one notification preference.
+private func notif<V>(_ kp: WritableKeyPath<NotificationPrefs, V>) -> Binding<V> {
+    Binding(get: { NotificationSettings.shared.prefs[keyPath: kp] },
+            set: { NotificationSettings.shared.prefs[keyPath: kp] = $0 })
+}
+
+/// Rex's "Program Activity": what Tex does when something happens in a pane.
+private struct NotificationsPage: View {
+    @State private var auth: ActivityNotifier.Authorization = .notDetermined
+    private let settings = NotificationSettings.shared
+    private let available = ActivityNotifier.shared.available
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Program Activity")
+            SettingsGroup {
+                SettingsRow(title: "Show activity in sidebar",
+                            subtitle: "Bell counts and the dot for panes with recent output.") {
+                    Toggle("", isOn: notif(\.showActivityInSidebar)).toggleStyle(TexToggleStyle())
+                }
+                SettingsRow(title: "Show system notifications",
+                            subtitle: "Only while Tex is in the background. Clicking one opens the pane.") {
+                    Toggle("", isOn: systemBinding).toggleStyle(TexToggleStyle())
+                        .disabled(!available).opacity(available ? 1 : 0.5)
+                }
+                SettingsRow(title: "Badge Dock icon",
+                            subtitle: "Counts panes with a bell or an event you haven't seen yet.") {
+                    Toggle("", isOn: notif(\.badgeDock)).toggleStyle(TexToggleStyle())
+                }
+                SettingsRow(title: "Play sound") {
+                    Toggle("", isOn: notif(\.playSound)).toggleStyle(TexToggleStyle())
+                }
+            }
+            if let note = footnote { Footnote(note) }
+            SectionTitle("Events").padding(.top, 6)
+            SettingsGroup {
+                ForEach(ActivityEvent.allCases) { e in
+                    SettingsRow(title: e.title, subtitle: e.detail) {
+                        Toggle("", isOn: eventBinding(e)).toggleStyle(TexToggleStyle())
+                    }
+                }
+            }
+            Footnote("Notifications show the pane's name and session only, never what's on screen. "
+                     + "Agent states come from the agent's window title (Claude Code, Gemini CLI).")
+        }
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private var footnote: String? {
+        if !available { return "Notifications need the Tex.app bundle." }
+        if settings.prefs.systemNotifications && auth == .denied {
+            return "Notifications for Tex are off in System Settings › Notifications."
+        }
+        return nil
+    }
+
+    /// Turning it on asks macOS for permission the first time (never at launch).
+    private var systemBinding: Binding<Bool> {
+        Binding(get: { available && settings.prefs.systemNotifications },
+                set: { on in
+                    guard available else { return }
+                    settings.prefs.systemNotifications = on
+                    guard on, auth == .notDetermined else { return }
+                    ActivityNotifier.shared.requestAuthorization { _ in refresh() }
+                })
+    }
+
+    private func eventBinding(_ e: ActivityEvent) -> Binding<Bool> {
+        Binding(get: { settings.prefs.events.contains(e) },
+                set: { on in
+                    if on { settings.prefs.events.insert(e) } else { settings.prefs.events.remove(e) }
+                })
+    }
+
+    private func refresh() { ActivityNotifier.shared.authorization { auth = $0 } }
 }

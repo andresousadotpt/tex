@@ -75,7 +75,7 @@ private struct ActivityRow: View {
             .lineLimit(1)
             .truncationMode(.tail)
             Spacer(minLength: 4)
-            let bells = model.unseenBells(p)
+            let bells = NotificationSettings.shared.prefs.showActivityInSidebar ? model.unseenBells(p) : 0
             if bells > 0 {
                 Text(verbatim: "\(bells)")
                     .font(.system(size: 10.5, weight: .semibold))

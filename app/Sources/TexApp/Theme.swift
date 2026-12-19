@@ -29,6 +29,8 @@ enum Theme {
     static var findNoMatch: NSColor { c.red }
     static var findMatch: NSColor { c.findMatch.withAlphaComponent(0.30) }
     static var findSelected: NSColor { c.findMatch }
+    /// Darkens the pane behind the matches while a find is active.
+    static var findDim: NSColor { NSColor.black.withAlphaComponent(0.45) }
     static var findSelectedText: NSColor { NSColor(hex: Appearance.shared.theme.termBg) ?? .black }
     static var group: NSColor { c.group }
     static var divider: NSColor { c.divider }
@@ -89,41 +91,6 @@ enum ColorCache {
         cache[hex] = c
         return c
     }
-}
-
-/// Terminal behaviour settings (Settings → Terminal), stored in UserDefaults.
-enum TerminalPrefs {
-    static let changed = Notification.Name("TexTerminalPrefsChanged")
-
-    /// What ⌥ does in a pane: type macOS characters (å, ∫), act as Meta (ESC prefix),
-    /// or Meta on the left key only, so the right one still types characters.
-    enum OptionKey: String, CaseIterable {
-        case characters, meta, leftMeta
-        var label: String {
-            switch self {
-            case .characters: return "Characters"
-            case .meta: return "Meta"
-            case .leftMeta: return "Left ⌥ Meta"
-            }
-        }
-    }
-
-    static var optionKey: OptionKey {
-        get { OptionKey(rawValue: UserDefaults.standard.string(forKey: "optionKey") ?? "") ?? .characters }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "optionKey"); post() }
-    }
-
-    /// Whether ⌥ acts as Meta for this event (left/right from the device-dependent flag bits).
-    static func optionIsMeta(_ e: NSEvent) -> Bool {
-        guard e.modifierFlags.contains(.option) else { return false }
-        switch optionKey {
-        case .characters: return false
-        case .meta: return true
-        case .leftMeta: return e.modifierFlags.rawValue & 0x20 != 0 // NX_DEVICELALTKEYMASK
-        }
-    }
-
-    private static func post() { NotificationCenter.default.post(name: changed, object: nil) }
 }
 
 /// Terminal font handling (chosen family, else JetBrains Mono → SF Mono), size adjustable with ⌘+/⌘-/⌘0.

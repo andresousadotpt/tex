@@ -126,6 +126,10 @@ final class AppModel {
         c.onClose = { [weak self, weak c] in
             guard let self, let c, self.conn === c else { return }
             self.conn = nil
+            // The next daemon may be a different build; don't keep showing this one's version.
+            self.hello = nil
+            self.status = nil
+            NotificationCenter.default.post(name: AppModel.statusChanged, object: nil)
             self.setState(.reconnecting)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.connect() }
         }
@@ -332,7 +336,9 @@ final class AppModel {
 
     func newSession(name: String? = nil, cwd: String? = nil, cols: Int = 80, rows: Int = 24,
                     done: ((Session) -> Void)? = nil) {
-        request(Req.newSession(name: name, cwd: cwd, cols: cols, rows: rows)) { [weak self] env, data in
+        // Settings › Terminal › New sessions: default folder and shell (nil = daemon defaults).
+        request(Req.newSession(name: name, cwd: cwd ?? TerminalPrefs.sessionDirectory(),
+                               command: TerminalPrefs.shellCommand(), cols: cols, rows: rows)) { [weak self] env, data in
             guard let self else { return }
             if env.type == "error" { self.showError(env.message); return }
             if let m = try? self.decoder.decode(SessionCreated.self, from: data) {
@@ -344,7 +350,7 @@ final class AppModel {
     }
 
     func newPane(session: String, cwd: String?, cols: Int = 80, rows: Int = 24, done: ((Pane) -> Void)? = nil) {
-        request(Req.newPane(session: session, cwd: cwd, cols: cols, rows: rows)) { [weak self] env, data in
+        request(Req.newPane(session: session, cwd: cwd, command: TerminalPrefs.shellCommand(), cols: cols, rows: rows)) { [weak self] env, data in
             guard let self else { return }
             if env.type == "error" { self.showError(env.message); return }
             if var m = try? self.decoder.decode(PaneCreated.self, from: data) {

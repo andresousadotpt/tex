@@ -7,8 +7,16 @@ import Sparkle
 /// Sparkle only runs in a real Tex.app bundle that has a feed URL, in a release build, and
 /// never during dev runs (`TEX_UI_DEMO`, `TEX_NO_UPDATES`, which safe-run.sh sets).
 /// Updating replaces Tex.app only: a running texd keeps its shells (see `AppModel.daemonOutdated`).
-final class Updater: NSObject, NSMenuItemValidation, SPUUpdaterDelegate {
+final class Updater: NSObject, NSMenuItemValidation, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     static let shared = Updater()
+    /// Posted when `pendingUpdate` changes.
+    static let pendingChanged = Notification.Name("TexUpdatePendingChanged")
+
+    /// Version of an update found by a scheduled check that Sparkle hasn't shown yet.
+    /// The main window shows it as a quiet pill instead of Sparkle's alert popping up.
+    private(set) var pendingUpdate: String? {
+        didSet { if pendingUpdate != oldValue { NotificationCenter.default.post(name: Self.pendingChanged, object: nil) } }
+    }
     private var controller: SPUStandardUpdaterController?
 
     static func isEnabled(env: [String: String] = ProcessInfo.processInfo.environment,
@@ -26,7 +34,7 @@ final class Updater: NSObject, NSMenuItemValidation, SPUUpdaterDelegate {
 
     func start() {
         guard controller == nil, Self.isEnabled() else { return }
-        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
+        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: self)
     }
 
     var canCheckForUpdates: Bool { controller?.updater.canCheckForUpdates ?? false }
@@ -96,6 +104,31 @@ final class Updater: NSObject, NSMenuItemValidation, SPUUpdaterDelegate {
             // Show Sparkle's window for the update once the probe session has ended.
             DispatchQueue.main.async { [weak self] in self?.controller?.checkForUpdates(nil) }
         }
+    }
+
+    // MARK: gentle reminders
+
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    /// Scheduled checks become a pill in the main window when one is on screen; with no
+    /// window (menu bar only), Sparkle shows its own alert as before.
+    func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool) -> Bool {
+        !Self.hasVisibleMainWindow
+    }
+
+    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
+        if !handleShowingUpdate { pendingUpdate = update.displayVersionString }
+    }
+
+    func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) { pendingUpdate = nil }
+
+    func standardUserDriverWillFinishUpdateSession() { pendingUpdate = nil }
+
+    /// Brings Sparkle's update window (release notes, Install) into focus.
+    func showPendingUpdate() { controller?.checkForUpdates(nil) }
+
+    private static var hasVisibleMainWindow: Bool {
+        NSApp.windows.contains { $0.windowController is MainWindowController && $0.isVisible && !$0.isMiniaturized }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

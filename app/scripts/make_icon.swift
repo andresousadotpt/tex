@@ -13,6 +13,8 @@ try? fm.removeItem(at: iconset)
 try fm.createDirectory(at: iconset, withIntermediateDirectories: true)
 
 // macOS icon grid: the artwork sits in an 824/1024 rounded square with transparent margin.
+// The margin holds the standard drop shadow, which gives a dark icon its edge on dark
+// backgrounds (Cmd+Tab, Dock).
 func render(_ px: Int) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -23,6 +25,11 @@ func render(_ px: Int) -> Data {
     NSGraphicsContext.current?.imageInterpolation = .high
     let s = CGFloat(px)
     let inset = s * 100 / 1024
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.5)
+    shadow.shadowOffset = NSSize(width: 0, height: -s * 10 / 1024)
+    shadow.shadowBlurRadius = s * 20 / 1024
+    shadow.set()
     img.draw(in: NSRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset))
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!

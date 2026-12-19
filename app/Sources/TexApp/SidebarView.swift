@@ -257,7 +257,7 @@ struct PaneRow: View {
     }
 
     @ViewBuilder private var status: some View {
-        let bells = model.unseenBells(pane)
+        let bells = NotificationSettings.shared.prefs.showActivityInSidebar ? model.unseenBells(pane) : 0
         if bells > 0 {
             Text(verbatim: "\(bells)")
                 .font(.system(size: 10.5, weight: .semibold))
@@ -295,7 +295,8 @@ struct PaneRow: View {
 
     /// Output in the last 10 s from a pane that isn't on screen and isn't a bare shell.
     private var recentlyActive: Bool {
-        guard !selected, pane.runsNonShell, let t = Fmt.date(pane.lastActivity) else { return false }
+        guard NotificationSettings.shared.prefs.showActivityInSidebar,
+              !selected, pane.runsNonShell, let t = Fmt.date(pane.lastActivity) else { return false }
         return model.now.timeIntervalSince(t) < 10
     }
 }

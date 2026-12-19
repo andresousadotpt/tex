@@ -6,6 +6,8 @@ final class LayoutNode: Codable {
     var vertical = false           // split: true → children stacked top/bottom
     var ratio: Double = 0.5
     var children: [LayoutNode] = []
+    /// The user dragged this split's divider; autobalance leaves its ratio alone.
+    var dragged: Bool?
 
     init(pane: String) { paneID = pane }
     init(vertical: Bool, a: LayoutNode, b: LayoutNode) { self.vertical = vertical; children = [a, b] }
@@ -32,6 +34,7 @@ final class LayoutNode: Codable {
 
     private func become(_ other: LayoutNode) {
         paneID = other.paneID; vertical = other.vertical; ratio = other.ratio; children = other.children
+        dragged = other.dragged
     }
 
     /// Splits the leaf `id`, putting `newID` right of / below it.
@@ -42,6 +45,7 @@ final class LayoutNode: Codable {
         n.paneID = nil
         n.vertical = v
         n.ratio = 0.5
+        n.dragged = nil
         n.children = before ? [new, old] : [old, new]
     }
 
@@ -75,7 +79,7 @@ final class LayoutNode: Codable {
         if let d = try? JSONEncoder().encode(self) { UserDefaults.standard.set(d, forKey: "layout." + session) }
     }
 
-    enum CodingKeys: String, CodingKey { case paneID = "pane", vertical, ratio, children }
+    enum CodingKeys: String, CodingKey { case paneID = "pane", vertical, ratio, children, dragged }
 }
 
 /// A direction in flipped view coordinates (up is -y).
@@ -182,6 +186,8 @@ final class PaneCardView: NSView, ThemeRefreshing {
         layer?.backgroundColor = Theme.cardBG.cgColor
         layer?.borderWidth = 1
         updateBorder()
+        NotificationCenter.default.addObserver(self, selector: #selector(paneBehaviorChanged),
+                                               name: PaneBehavior.changed, object: nil)
         addSubview(terminal)
         addSubview(header)
         let specs: [(String, String, Selector)] = [
@@ -255,8 +261,11 @@ final class PaneCardView: NSView, ThemeRefreshing {
         for b in buttons { b.contentTintColor = Theme.textFaint }
     }
 
+    @objc private func paneBehaviorChanged() { updateBorder() }
+
     private func updateBorder() {
-        layer?.borderColor = focused ? Theme.accent.withAlphaComponent(0.35).cgColor : Theme.cardBorder.cgColor
+        let alpha = PaneBehavior.shared.settings.focusBorderAlpha(focused: focused)
+        layer?.borderColor = alpha.map { Theme.accent.withAlphaComponent($0).cgColor } ?? Theme.cardBorder.cgColor
     }
 
     private func updateButtons() {
@@ -271,7 +280,23 @@ final class PaneCardView: NSView, ThemeRefreshing {
         addTrackingArea(t)
         tracking = t
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true; updateButtons() }
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        updateButtons()
+        focusUnderPointer(event)
+    }
+
+    /// Focus follows mouse: takes focus when the pointer enters this card where it is
+    /// visible, unless a button is held (drag, selection) or a text field is being edited.
+    private func focusUnderPointer(_ event: NSEvent) {
+        guard PaneBehavior.shared.settings.focusFollowsMouse, let window, window.isKeyWindow,
+              NSEvent.pressedMouseButtons == 0, window.firstResponder !== terminal,
+              !(window.firstResponder is NSTextView),
+              let content = window.contentView,
+              let hit = content.hitTest(content.convert(event.locationInWindow, from: nil)),
+              hit === self || hit.isDescendant(of: self) else { return }
+        window.makeFirstResponder(terminal)
+    }
     override func mouseExited(with event: NSEvent) { hovering = false; updateButtons() }
 
     override var isFlipped: Bool { true }
@@ -345,7 +370,15 @@ final class SplitContainerView: NSView {
 
     func card(_ pane: String) -> PaneCardView? { cards[pane] }
 
+    /// Leaves at the last reload, to tell a pane opening or closing from a session switch.
+    private var lastLeaves: [String] = []
+
     func reload() {
+        let leaves = root?.leaves ?? []
+        if PaneBehavior.shared.settings.autobalanceSplits, LayoutNode.isPaneChange(from: lastLeaves, to: leaves) {
+            root?.balance()
+        }
+        lastLeaves = leaves
         let visible: [String]
         if let z = zoomedPane, root?.contains(z) == true { visible = [z] } else { visible = root?.leaves ?? [] }
         for (id, c) in cards where !visible.contains(id) {
@@ -403,6 +436,7 @@ final class SplitContainerView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         let r = d.node.vertical ? (p.y - d.frame.minY) / d.frame.height : (p.x - d.frame.minX) / d.frame.width
         d.node.ratio = Double(min(max(r, 0.1), 0.9))
+        d.node.dragged = true
         needsLayout = true
     }
 

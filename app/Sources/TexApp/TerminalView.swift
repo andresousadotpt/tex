@@ -163,9 +163,11 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
 
     func screenUpdated(dirty: IndexSet?) {
         if let f = buffer?.find, f != lastFind || lastFind == nil {
+            if f.query.isEmpty != (lastFind?.query.isEmpty ?? true) { needsDisplay = true }
             lastFind = f; onFindChanged?(f)
         } else if buffer?.find == nil, lastFind != nil {
-            lastFind = nil; onFindChanged?(nil)
+            // The whole screen was dimmed: repaint it all, not just the dirty rows.
+            lastFind = nil; onFindChanged?(nil); needsDisplay = true
         }
         if copyMode != nil { copyScreenUpdated() }
         defer { trackCursorMove() }
@@ -254,6 +256,23 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
             drawCursorEffect(ctx: ctx)
             drawCursor(ctx: ctx, buf: buf)
         }
+        drawFindDim(ctx: ctx, buf: buf, dirtyRect: dirtyRect, rows: first...last)
+    }
+
+    /// While a find is active, darkens everything except the matches so they stand out.
+    private func drawFindDim(ctx: CGContext, buf: TerminalBuffer, dirtyRect: NSRect, rows: ClosedRange<Int>) {
+        guard let f = buf.find, !f.query.isEmpty, copySeek == nil else { return }
+        let ch = fonts.cellHeight, cw = fonts.cellWidth
+        ctx.saveGState()
+        ctx.addRect(dirtyRect)
+        for m in f.matches where rows.contains(m.y) {
+            ctx.addRect(CGRect(x: inset.left + CGFloat(m.x) * cw, y: inset.top + CGFloat(m.y) * ch,
+                               width: CGFloat(m.w) * cw, height: ch))
+        }
+        ctx.clip(using: .evenOdd)
+        ctx.setFillColor(Theme.findDim.cgColor)
+        ctx.fill(dirtyRect)
+        ctx.restoreGState()
     }
 
     /// Selection highlight, with rounded corners when Settings asks for them.
@@ -683,7 +702,12 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let a = selAnchor, let h = selHead, a == h { clearSelection() }
+        if let a = selAnchor, let h = selHead, a == h { clearSelection(); return }
+        // Settings › Terminal › Copy on selection.
+        if copyMode == nil, TerminalPrefs.copyOnSelection, let t = selectedText, !t.isEmpty {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(t, forType: .string)
+        }
     }
 
     private func selectWord(at c: (x: Int, y: Int)) {

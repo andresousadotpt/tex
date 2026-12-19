@@ -12,10 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [MainWindowController] = []
     private(set) var statusController: StatusMenuController?
 
-    static var showMenuBar: Bool { UserDefaults.standard.object(forKey: "showMenuBar") as? Bool ?? true }
-
     func applicationDidFinishLaunching(_ n: Notification) {
         signal(SIGPIPE, SIG_IGN)
+        GeneralPrefs.migrate()
         NSApp.appearance = NSAppearance(named: .darkAqua)
         if Bundle.main.bundleURL.pathExtension != "app" { NSApp.applicationIconImage = Logo.appIcon }
         NSApp.mainMenu = buildMenu()
@@ -30,10 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusItem()
         model.start()
         Updater.shared.start()
-        newWindow(nil)
+        let demo = ProcessInfo.processInfo.environment["TEX_UI_DEMO"]
+        if demo == nil {
+            ActivityNotifier.shared.reveal = { [weak self] id in self?.revealPane(id) }
+            ActivityNotifier.shared.start()
+        }
+        if GeneralPrefs.showWindowAtLaunch() || demo != nil { newWindow(nil) }
         FDAOnboarding.showIfNeeded()
-        NSApp.activate()
-        if let demo = ProcessInfo.processInfo.environment["TEX_UI_DEMO"] { runDemo(demo) }
+        updateActivationPolicy()
+        if !windows.isEmpty { NSApp.activate() }
+        if let demo { runDemo(demo) }
     }
 
     /// Development aid for screenshots/smoke tests: `TEX_UI_DEMO="split;type:ls\n;palette:web"`.
@@ -107,21 +112,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Status item lives as long as the app when "Show in menu bar" is on.
+    /// Applies Settings › General › "Show app icon": the status item, then the Dock icon.
     func updateStatusItem() {
-        if Self.showMenuBar {
+        if GeneralPrefs.appIcon().showsStatusItem {
             if statusController == nil { statusController = StatusMenuController() }
         } else {
             statusController?.remove()
             statusController = nil
-            NSApp.setActivationPolicy(.regular)
         }
+        updateActivationPolicy()
     }
 
-    /// Dock icon only while a window is open (when the menu bar extra is shown).
-    private func updateActivationPolicy() {
-        let hasWindows = !windows.isEmpty
-        NSApp.setActivationPolicy(hasWindows || !Self.showMenuBar ? .regular : .accessory)
+    /// Dock icon always, except with "Menu bar only" while no Tex window is open.
+    func updateActivationPolicy() {
+        let hasWindows = !windows.isEmpty || NSApp.windows.contains {
+            $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel)
+        }
+        let policy = GeneralPrefs.appIcon().activationPolicy(hasWindows: hasWindows)
+        // Never leave Tex with neither a Dock icon nor a menu bar item.
+        NSApp.setActivationPolicy(statusController == nil ? .regular : policy)
     }
 
     @discardableResult
@@ -141,6 +150,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wc.window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
         wc.show(session: id)
+    }
+
+    /// Clicking a notification: bring Tex forward and focus the pane.
+    func revealPane(_ id: String) {
+        guard let p = model.pane(id) else { frontWindow(); return }
+        let wc = windows.first { $0.ui.sessionID == p.sessionID } ?? frontWindow()
+        wc.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        wc.show(pane: id)
     }
 
     @objc func newSessionFromMenu(_ sender: Any?) { frontWindow().newSession(nil) }

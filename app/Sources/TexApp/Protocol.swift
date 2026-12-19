@@ -327,9 +327,10 @@ enum Req {
         if let command, !command.isEmpty { o["command"] = command }
         return o
     }
-    static func newPane(session: String, cwd: String?, cols: Int, rows: Int) -> Msg {
+    static func newPane(session: String, cwd: String?, command: [String]? = nil, cols: Int, rows: Int) -> Msg {
         var o: Msg = ["type": "new_pane", "session_id": session, "cols": cols, "rows": rows]
         if let cwd, !cwd.isEmpty { o["cwd"] = cwd }
+        if let command, !command.isEmpty { o["command"] = command }
         return o
     }
     static func key(_ pane: String, key: String, mods: [String], text: String?, action: String) -> Msg {

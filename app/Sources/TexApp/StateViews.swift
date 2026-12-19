@@ -129,3 +129,32 @@ struct EmptySessionView: View {
         }
     }
 }
+
+/// Bottom-of-window pill for an update found by a scheduled check (see `Updater.pendingUpdate`).
+/// Updating relaunches Tex only; texd and every shell keep running.
+struct UpdatePill: View {
+    let version: String
+    let update: () -> Void
+    let dismiss: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Color.texAccent).frame(width: 6, height: 6)
+            Text("Tex \(version) is available").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.texPrimary)
+            Button(action: update) {
+                Text("Update…").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.texAccent)
+            }
+            .buttonStyle(.plain)
+            .help("Shows what's new. Installing relaunches Tex; your shells keep running.")
+            Button(action: dismiss) {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.texMuted)
+            }
+            .buttonStyle(.plain)
+            .help("Hide until next launch")
+        }
+        .padding(.leading, 12).padding(.trailing, 10).frame(height: 30)
+        .background(Capsule().fill(Color(Theme.paletteBG)))
+        .overlay(Capsule().stroke(Color.texAccent.opacity(0.35), lineWidth: 1))
+        .fixedSize()
+    }
+}

@@ -39,6 +39,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
     let split = SplitContainerView()
     private var overlayHost: NSHostingView<AnyView>?
     private var overlayKind: String?
+    private var updatePillHost: NSHostingView<UpdatePill>?
+    /// The update version whose pill the user closed; it stays hidden until next launch.
+    private var dismissedUpdate: String?
     private var paletteHost: NSHostingView<PaletteView>?
     private var paletteMonitor: Any?
     private let paletteModel = PaletteModel()
@@ -66,7 +69,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         nc.addObserver(self, selector: #selector(reconcile), name: AppModel.sessionsChanged, object: nil)
         nc.addObserver(self, selector: #selector(reconcile), name: AppModel.connectionChanged, object: nil)
         nc.addObserver(self, selector: #selector(appearanceChanged), name: Appearance.changed, object: nil)
+        nc.addObserver(self, selector: #selector(refreshUpdatePill), name: Updater.pendingChanged, object: nil)
         reconcile()
+        refreshUpdatePill()
         installFeatureMonitors()
     }
 
@@ -109,7 +114,44 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         floatLayer.frame = mainArea.bounds
         split.topLeftHeaderInset = ui.sidebarVisible ? 0 : 70
         overlayHost?.frame = mainArea.bounds
+        layoutUpdatePill()
         paletteHost?.frame = rootView.bounds
+    }
+
+    // MARK: update pill
+
+    @objc private func refreshUpdatePill() {
+        guard let v = Updater.shared.pendingUpdate, v != dismissedUpdate else {
+            updatePillHost?.removeFromSuperview()
+            updatePillHost = nil
+            return
+        }
+        let pill = UpdatePill(version: v,
+                              update: { Updater.shared.showPendingUpdate() },
+                              dismiss: { [weak self] in
+                                  self?.dismissedUpdate = v
+                                  self?.refreshUpdatePill()
+                              })
+        if let h = updatePillHost {
+            h.rootView = pill
+        } else {
+            let h = NSHostingView(rootView: pill)
+            mainArea.addSubview(h)
+            updatePillHost = h
+        }
+        layoutUpdatePill()
+    }
+
+    /// Centred at the bottom of the pane area, above panes and overlays.
+    private func layoutUpdatePill() {
+        guard let h = updatePillHost else { return }
+        if mainArea.subviews.last !== h {
+            h.removeFromSuperview()
+            mainArea.addSubview(h)
+        }
+        let s = h.fittingSize
+        h.frame = NSRect(x: ((mainArea.bounds.width - s.width) / 2).rounded(),
+                         y: Theme.cardMargin + 12, width: s.width, height: s.height)
     }
 
     func makeCard(_ id: String) -> PaneCardView {
@@ -229,6 +271,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Terminal
         h.frame = mainArea.bounds
         mainArea.addSubview(h)
         overlayHost = h
+        layoutUpdatePill()
     }
 
     // MARK: focus

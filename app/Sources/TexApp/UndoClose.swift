@@ -82,10 +82,12 @@ extension LayoutNode {
         moved.vertical = vertical
         moved.ratio = ratio
         moved.children = children
+        moved.dragged = dragged
         let new = LayoutNode(pane: newID)
         paneID = nil
         vertical = v
         ratio = r
+        dragged = nil
         children = before ? [new, moved] : [moved, new]
     }
 }

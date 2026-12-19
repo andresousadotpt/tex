@@ -55,18 +55,18 @@ struct TexTheme: Identifiable, Equatable {
         ansi: ["#1C1E24", "#E5534B", "#6FCF97", "#F2C14A", "#79C0FF", "#D2A8FF", "#56D4DD", "#C9CCD4",
                "#4B5060", "#FF7B72", "#7EE787", "#FFD580", "#A5D6FF", "#E2C5FF", "#8AE9F0", "#F2F3F6"])
 
-    /// Rex's default dark look: warm charcoal, terracotta accent.
+    /// Rex's Merino Dark: blue-black panes, GitHub-style ANSI, blue accent.
     static let rex = TexTheme(
         id: "rex", name: "Rex",
-        windowBG: "#1D1D1D", cardBG: "#1A1A1A", cardBorder: "#373635", rowSelected: "#2D2C2B",
-        paletteBG: "#262626", paletteSelected: "#333231", strong: "#4B4A48",
-        textBright: "#EFECE7", textPrimary: "#E2DED8", textRow: "#D6D2CC", textSecondary: "#8F8C88",
-        textMuted: "#716F6C", textFaint: "#575551",
-        accent: "#E66543", green: "#9AAB84", red: "#DB6D50", dangerFill: "#32231F", findMatch: "#CFAE7A",
-        group: "#1F1F1F", divider: "#2A2928", control: "#2D2C2B", field: "#232323",
-        termFg: "#D6D2CC", termBg: "#1A1A1A", termCursor: "#E05D3A",
-        ansi: ["#222222", "#D96A4D", "#9AAB84", "#CFAE7A", "#8AA0B4", "#B193A8", "#8FAFA8", "#B5B1AB",
-               "#5F5C58", "#E8886E", "#B3C39D", "#E0C493", "#A4B9CC", "#C8ADC0", "#A8C7C0", "#EFECE7"])
+        windowBG: "#131519", cardBG: "#0F1319", cardBorder: "#2E3135", rowSelected: "#222529",
+        paletteBG: "#1E2023", paletteSelected: "#2D2F32", strong: "#424549",
+        textBright: "#FFFFFF", textPrimary: "#F2F6F9", textRow: "#E6EDF3", textSecondary: "#82878C",
+        textMuted: "#666A6F", textFaint: "#5A5E63",
+        accent: "#3485FA", green: "#3FB950", red: "#FF7B72", dangerFill: "#2E2125", findMatch: "#D29922",
+        group: "#1C1E22", divider: "#202327", control: "#222529", field: "#222427",
+        termFg: "#E6EDF3", termBg: "#0D1117", termCursor: "#2F81F7",
+        ansi: ["#484F58", "#FF7B72", "#3FB950", "#D29922", "#58A6FF", "#BC8CFF", "#39C5CF", "#B1BAC4",
+               "#6E7681", "#FFA198", "#56D364", "#E3B341", "#79C0FF", "#D2A8FF", "#56D4DD", "#FFFFFF"])
 
     static let all: [TexTheme] = [.tex, .rex]
     static func named(_ id: String?) -> TexTheme { all.first { $0.id == id } ?? .tex }

@@ -348,15 +348,9 @@ jobs:
           name: dist-signed
           path: dist
 
-      # Deploy key with write access to andresousadotpt/homebrew-tap only.
+      # Fine-grained token: Contents read/write on andresousadotpt/homebrew-tap only.
       - name: Push Casks/tex.rb
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-        run: |
-          set -euo pipefail
-          umask 077
-          key="$RUNNER_TEMP/tap_key"
-          printf '%s\n' "$TAP_DEPLOY_KEY" > "$key"
-          trap 'rm -f "$key"' EXIT
-          TAP_DEPLOY_KEY_FILE="$key" scripts/ci/update-tap.sh "$VERSION" "dist/Tex-${VERSION}-macos-arm64.zip"
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: scripts/ci/update-tap.sh "$VERSION" "dist/Tex-${VERSION}-macos-arm64.zip"

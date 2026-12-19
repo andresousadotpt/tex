@@ -59,7 +59,7 @@ Until the app is notarized, macOS blocks the **first** launch (System Settings �
 |---|---|---|
 | `SPARKLE_ED_PRIVATE_KEY` | Ed25519 key (PEM) that signs the appcast. Public half: `SUPublicEDKey` in `app/scripts/bundle.sh`. Backup in the owner's login keychain ("tex release: Sparkle EdDSA private key (PEM)"). | **Critical.** Anyone holding it can push updates to every install (if they can also host them). Lost: installed apps can't verify new updates until users reinstall. Rotate: ship a release signed with the *same* code-signing identity and a new `SUPublicEDKey` (Sparkle allows changing one of key/identity at a time). |
 | `TEX_SIGNING_P12_BASE64`, `TEX_SIGNING_P12_PASSWORD` | Self-signed "Tex Release Signing" identity (10 years). | Regenerate (`openssl req -x509 … extendedKeyUsage=codeSigning`); with the EdDSA key unchanged, Sparkle accepts the identity change. Users may need to re-grant privacy permissions once. |
-| `HOMEBREW_TAP_DEPLOY_KEY` | SSH deploy key with write access to the tap only. | Delete it in the tap's *Settings → Deploy keys*, generate a new one, update the secret. |
+| `HOMEBREW_TAP_TOKEN` | Fine-grained personal access token: repository `andresousadotpt/homebrew-tap` only, permission *Contents: Read and write*. | Revoke it in GitHub *Settings → Developer settings → Fine-grained tokens*, create a new one, update the secret. When it expires, only the *homebrew* job fails; re-run it after updating the secret. |
 
 The `release` tag ruleset blocks moving or deleting `v*` tags (admins can bypass);
 creating tags is allowed so the workflow can tag releases.

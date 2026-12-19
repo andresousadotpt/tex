@@ -333,6 +333,9 @@ jobs:
   homebrew:
     name: Update Homebrew cask
     needs: [plan, publish]
+    # always(): one of publish's upstream signing jobs is always skipped, and a skip
+    # propagates down the `needs` chain unless the condition says otherwise.
+    if: always() && needs.publish.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release

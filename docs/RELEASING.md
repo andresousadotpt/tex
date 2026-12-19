@@ -61,8 +61,9 @@ Until the app is notarized, macOS blocks the **first** launch (System Settings �
 | `TEX_SIGNING_P12_BASE64`, `TEX_SIGNING_P12_PASSWORD` | Self-signed "Tex Release Signing" identity (10 years). | Regenerate (`openssl req -x509 … extendedKeyUsage=codeSigning`); with the EdDSA key unchanged, Sparkle accepts the identity change. Users may need to re-grant privacy permissions once. |
 | `HOMEBREW_TAP_TOKEN` | Fine-grained personal access token: repository `andresousadotpt/homebrew-tap` only, permission *Contents: Read and write*. | Revoke it in GitHub *Settings → Developer settings → Fine-grained tokens*, create a new one, update the secret. When it expires, only the *homebrew* job fails; re-run it after updating the secret. |
 
-The `release` tag ruleset blocks moving or deleting `v*` tags (admins can bypass);
-creating tags is allowed so the workflow can tag releases.
+The `release tags` ruleset blocks deleting and force-moving `v*` tags (admins can bypass).
+It has no *creation* or *update* rule: on a personal repo GitHub Actions can't be given a
+bypass, and either rule stops the workflow from tagging releases (HTTP 403).
 
 ## Manual steps
 

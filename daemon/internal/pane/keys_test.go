@@ -45,3 +45,56 @@ func TestKeyEncodingFollowsModes(t *testing.T) {
 		t.Fatalf("ctrl-c = %q", out)
 	}
 }
+
+// Without modifyOtherKeys or kitty flags, ⇧↵ / ⌃↵ / ⇧⎋ / ⌥⇧↵ send legacy bytes, not
+// CSI 27;m;c~ (which shells print as ";2;13~"). With either mode on, they stay distinct.
+func TestShiftEnterLegacyUnlessRequested(t *testing.T) {
+	term, err := ghostty.NewTerminal(ghostty.WithSize(80, 24))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, _ := ghostty.NewKeyEncoder()
+	p := &Pane{term: term, enc: enc}
+	defer term.Close()
+	defer enc.Close()
+	enter, _ := ParseKey("Enter")
+	esc, _ := ParseKey("Escape")
+	for _, c := range []struct {
+		key  ghostty.Key
+		mods []string
+		want string
+	}{
+		{enter, []string{"shift"}, "\r"},
+		{enter, []string{"ctrl"}, "\r"},
+		{enter, []string{"shift", "alt"}, "\x1b\r"},
+		{esc, []string{"shift"}, "\x1b"},
+	} {
+		if out := p.encodeLocked(c.key, ParseMods(c.mods), "", ghostty.KeyActionPress, 0); string(out) != c.want {
+			t.Errorf("legacy %v = %q, want %q", c.mods, out, c.want)
+		}
+	}
+	shift := ParseMods([]string{"shift"})
+	term.VTWrite([]byte("\x1b[>4;2m")) // modifyOtherKeys 2
+	if out := p.encodeLocked(enter, shift, "", ghostty.KeyActionPress, 0); string(out) != "\x1b[27;2;13~" {
+		t.Errorf("modifyOtherKeys shift-enter = %q", out)
+	}
+	term.VTWrite([]byte("\x1b[>4;0m\x1b[>1u")) // kitty: disambiguate
+	if out := p.encodeLocked(enter, shift, "", ghostty.KeyActionPress, 0); string(out) != "\x1b[13;2u" {
+		t.Errorf("kitty shift-enter = %q", out)
+	}
+}
+
+func TestModifyOtherKeysFallbackParsing(t *testing.T) {
+	for in, want := range map[string]string{
+		"\x1b[27;2;13~": "\r", "\x1b[27;4;13~": "\x1b\r", "\x1b[27;5;9~": "\t",
+	} {
+		if out, ok := modifyOtherKeysFallback([]byte(in)); !ok || string(out) != want {
+			t.Errorf("%q -> %q %v, want %q", in, out, ok, want)
+		}
+	}
+	for _, in := range []string{"\x1b[A", "\x1b[13;2u", "\x1b[27;x;13~", "\x1b[27;2~", "\r"} {
+		if _, ok := modifyOtherKeysFallback([]byte(in)); ok {
+			t.Errorf("%q should not be rewritten", in)
+		}
+	}
+}

@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/creack/pty"
 	ghostty "go.mitchellh.com/libghostty"
@@ -613,7 +615,47 @@ func (p *Pane) encodeLocked(key ghostty.Key, mods ghostty.Mods, text string, act
 	if err != nil {
 		return nil
 	}
+	if legacy, ok := modifyOtherKeysFallback(out); ok && !p.extendedKeysLocked() {
+		return legacy
+	}
 	return out
+}
+
+// extendedKeysLocked reports whether the program asked for extended key reports
+// (xterm modifyOtherKeys state 2 or any kitty keyboard flag).
+func (p *Pane) extendedKeysLocked() bool {
+	if on, err := p.term.ModifyOtherKeysState2(); err == nil && on {
+		return true
+	}
+	if f, err := p.term.KittyKeyboardFlags(); err == nil && f != 0 {
+		return true
+	}
+	return false
+}
+
+// modifyOtherKeysFallback turns `CSI 27 ; mods ; code ~` into the bytes a legacy
+// terminal sends for that key: the code point itself, ESC-prefixed when alt is held.
+// libghostty emits that form for ⇧↵, ⌃↵, ⇧⎋… even when the program never enabled
+// modifyOtherKeys, and shells then print its tail (";2;13~").
+func modifyOtherKeysFallback(b []byte) ([]byte, bool) {
+	s := string(b)
+	if !strings.HasPrefix(s, "\x1b[27;") || !strings.HasSuffix(s, "~") {
+		return nil, false
+	}
+	parts := strings.Split(s[len("\x1b[27;"):len(s)-1], ";")
+	if len(parts) != 2 {
+		return nil, false
+	}
+	mods, err1 := strconv.Atoi(parts[0])
+	code, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || mods < 1 || code <= 0 || code > unicode.MaxRune {
+		return nil, false
+	}
+	out := string(rune(code))
+	if (mods-1)&2 != 0 { // xterm modifier parameter: 1 + shift(1) + alt(2) + ctrl(4) + …
+		out = "\x1b" + out
+	}
+	return []byte(out), true
 }
 
 // Paste writes text, wrapped in bracketed-paste markers if the program

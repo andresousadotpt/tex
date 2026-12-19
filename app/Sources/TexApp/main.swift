@@ -51,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let (cmd, arg) = step.firstIndex(of: ":").map { (String(step[..<$0]), String(step[step.index(after: $0)...])) } ?? (step, "")
                 switch cmd {
                 case "statusmenu": self.statusController?.open(); return
-                case "settings": SettingsWindowController.shared.present(page: SettingsPage(rawValue: arg)); return
+                case "settings": SettingsWindowController.shared.present(page: SettingsPage(rawValue: arg) ?? .general); return
                 case "fda": FDAOnboardingWindowController.present(reason: arg == "revoked" ? .revoked : .firstRun); return
                 case "fdapanel": FDAGuide.shared.showPanel(); return
                 case "appearance": // "appearance:rex,glass,light"; never saved in demo runs

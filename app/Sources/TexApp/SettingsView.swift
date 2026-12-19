@@ -34,11 +34,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    func present(page: SettingsPage? = nil) {
-        if let page {
-            SettingsPage.pending = page // read on first appearance, before the view observes
-            NotificationCenter.default.post(name: SettingsPage.show, object: page)
-        }
+    /// Opening Settings always lands on General unless a caller asks for a page.
+    func present(page: SettingsPage = .general) {
+        SettingsPage.pending = page // read on first appearance, before the view observes
+        NotificationCenter.default.post(name: SettingsPage.show, object: page)
         NSApp.setActivationPolicy(.regular) // "Menu bar only" shows the Dock icon while a window is open
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)

@@ -324,6 +324,9 @@ final class AppIconDragView: NSView, NSDraggingSource {
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// The panel is movable by its background. Without this, a drag that starts on the icon
+    /// moves the whole panel instead of starting the file drag.
+    override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) { downEvent = event }
 
     override func mouseDragged(with event: NSEvent) {

@@ -31,6 +31,11 @@ type Config struct {
 	Env []string
 	// Theme is the colour theme; zero value means screen.DefaultTheme().
 	Theme *screen.Theme
+	// CloseGrace is how long closed panes/sessions stay reopenable
+	// (0 = DefaultCloseGrace).
+	CloseGrace time.Duration
+	// ClosedMax bounds the closed stack (0 = DefaultClosedMax).
+	ClosedMax int
 }
 
 // Session is a named group of panes.
@@ -54,6 +59,7 @@ type Server struct {
 	conns    map[*Conn]struct{}
 	ln       net.Listener
 	titles   map[string]string // last title seen by the poller
+	closed   []*closedItem     // closed, reopenable items; newest last
 
 	changeCh     chan struct{}
 	shutdownCh   chan struct{}
@@ -161,6 +167,7 @@ func (s *Server) Shutdown() {
 		for _, p := range s.panes {
 			panes = append(panes, p)
 		}
+		panes = append(panes, s.takeAllClosedLocked()...)
 		conns := make([]*Conn, 0, len(s.conns))
 		for c := range s.conns {
 			conns = append(conns, c)
@@ -317,6 +324,32 @@ func (s *Server) list() []proto.Session {
 	return out
 }
 
+// findAllLines is how many match lines find_all returns per pane.
+const findAllLines = 5
+
+// findAll searches every pane's screen and scrollback for query.
+func (s *Server) findAll(query string) []proto.FindPaneMatch {
+	type ref struct {
+		sid string
+		p   *pane.Pane
+	}
+	s.mu.Lock()
+	var panes []ref
+	for _, ss := range s.sessions {
+		for _, p := range ss.Panes {
+			panes = append(panes, ref{ss.ID, p})
+		}
+	}
+	s.mu.Unlock()
+	out := []proto.FindPaneMatch{}
+	for _, r := range panes {
+		if n, lines := r.p.FindAll(query, findAllLines); n > 0 {
+			out = append(out, proto.FindPaneMatch{PaneID: r.p.ID, SessionID: r.sid, Total: n, Lines: lines})
+		}
+	}
+	return out
+}
+
 type paneSpec struct {
 	cwd        string
 	command    []string
@@ -365,7 +398,7 @@ func expandHome(p string) string {
 
 // startPane spawns a pane; caller holds s.mu.
 func (s *Server) startPaneLocked(sessionID string, spec paneSpec) (*pane.Pane, error) {
-	id := newID("p_", func(id string) bool { _, ok := s.panes[id]; return ok })
+	id := newID("p_", func(id string) bool { _, ok := s.panes[id]; return ok || s.closedPaneIDLocked(id) })
 	p, err := pane.Start(pane.Config{
 		ID:        id,
 		SessionID: sessionID,
@@ -395,7 +428,7 @@ func (s *Server) newSession(name string, spec paneSpec) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if name == "" {
-		name = DefaultSessionName(spec.cwd)
+		name = RandomSessionName()
 	}
 	name = UniqueName(name, func(n string) bool {
 		for _, ss := range s.sessions {
@@ -405,7 +438,7 @@ func (s *Server) newSession(name string, spec paneSpec) (*Session, error) {
 		}
 		return false
 	})
-	id := newID("s_", func(id string) bool { return s.sessionByID(id) != nil })
+	id := newID("s_", func(id string) bool { return s.sessionByID(id) != nil || s.closedSessionIDLocked(id) })
 	p, err := s.startPaneLocked(id, spec)
 	if err != nil {
 		return nil, err
@@ -434,6 +467,26 @@ func (s *Server) newPane(sessionID string, spec paneSpec) (*pane.Pane, error) {
 	ss.Panes = append(ss.Panes, p)
 	s.changed()
 	return p, nil
+}
+
+// setTheme makes t the terminal theme for new panes and recolours every
+// existing one, including closed panes that can still be reopened.
+func (s *Server) setTheme(t screen.Theme) {
+	s.mu.Lock()
+	s.theme = t
+	var all []*pane.Pane
+	for _, p := range s.panes {
+		all = append(all, p)
+	}
+	for _, it := range s.closed {
+		all = append(all, it.panes()...)
+	}
+	s.mu.Unlock()
+	for _, p := range all {
+		if err := p.SetTheme(t); err != nil {
+			log.Printf("pane %s: theme: %v", p.ID, err)
+		}
+	}
 }
 
 func (s *Server) pane(id string) (*pane.Pane, error) {
@@ -533,6 +586,11 @@ func (s *Server) paneExited(p *pane.Pane, code int) {
 		sent[sink] = true
 	}
 	s.mu.Lock()
+	if s.closedPaneIDLocked(p.ID) {
+		// Hidden: subscribers don't know this pane.
+		s.mu.Unlock()
+		return
+	}
 	var subs []*Conn
 	for c := range s.conns {
 		if c.isSubscribed() && !sent[c] {

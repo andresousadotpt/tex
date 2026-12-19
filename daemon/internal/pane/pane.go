@@ -87,6 +87,8 @@ type Pane struct {
 	term         *ghostty.Terminal
 	rd           *screen.Reader
 	enc          *ghostty.KeyEncoder
+	search       *ghostty.Search // non-nil while find is active
+	findQuery    string
 	oscTitle     string
 	oscCwd       string
 	bellCount    int
@@ -191,6 +193,10 @@ func Start(cfg Config) (*Pane, error) {
 }
 
 func (p *Pane) freeNative() {
+	if p.search != nil {
+		p.search.Close()
+		p.search = nil
+	}
 	p.enc.Close()
 	p.rd.Close()
 	p.term.Close()
@@ -325,8 +331,10 @@ func (p *Pane) flush() {
 	}
 	snap, err := p.rd.Read(p.term, anyFull, p.theme)
 	var sb ghostty.Scrollbar
+	var find *proto.Find
 	if err == nil {
 		sb, _ = p.term.Scrollbar()
+		find = p.findStateLocked()
 	}
 	p.mu.Unlock()
 	if err != nil {
@@ -343,6 +351,11 @@ func (p *Pane) flush() {
 		partial = full // globally dirty: everyone gets the whole screen
 	} else if f := snap.Frame(p.ID, sbk, false); len(f.Lines) > 0 || f.Cursor != p.lastCursor || f.Scrollback != p.lastScroll {
 		partial = f
+	}
+	for _, f := range []*screen.Frame{full, partial} {
+		if f != nil {
+			f.Find = find
+		}
 	}
 	cur := snap.Frame(p.ID, sbk, false)
 	p.lastCursor, p.lastScroll = cur.Cursor, cur.Scrollback
@@ -709,16 +722,40 @@ func (p *Pane) Resize(cols, rows int) error {
 	return nil
 }
 
-// Scroll moves the viewport: negative = up into scrollback, 0 = bottom.
-func (p *Pane) Scroll(lines int) {
+// SetTheme recolours the terminal (default colours and palette 0–15) and redraws it.
+func (p *Pane) SetTheme(t screen.Theme) error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+	err := t.Apply(p.term)
+	if err == nil {
+		p.theme = t
+	}
+	p.mu.Unlock()
+	p.markAllFull()
+	return err
+}
+
+// Scroll moves the viewport: to "top" or "bottom", by prompts (OSC 133 marks;
+// negative = earlier), or by lines (negative = up into scrollback, 0 = bottom).
+func (p *Pane) Scroll(lines int, to string, prompts int) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
 		return
 	}
-	if lines == 0 {
+	switch {
+	case to == "top":
+		_ = p.term.ScrollViewportTop()
+	case to == "bottom":
 		_ = p.term.ScrollViewportBottom()
-	} else {
+	case prompts != 0:
+		_ = p.term.ScrollViewportPrompt(prompts)
+	case lines == 0:
+		_ = p.term.ScrollViewportBottom()
+	default:
 		_ = p.term.ScrollViewportDelta(lines)
 	}
 	p.mu.Unlock()

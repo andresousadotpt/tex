@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -124,9 +123,4 @@ func UniqueName(base string, taken func(string) bool) string {
 			return n
 		}
 	}
-}
-
-// DefaultSessionName is the basename of cwd.
-func DefaultSessionName(cwd string) string {
-	return filepath.Base(filepath.Clean(cwd))
 }

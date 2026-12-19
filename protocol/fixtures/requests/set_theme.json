@@ -1,0 +1,27 @@
+{
+  "type": "set_theme",
+  "id": 18,
+  "theme": {
+    "fg": "#C9CCD4",
+    "bg": "#0D0E11",
+    "cursor": "#FF7A1F",
+    "palette": [
+      "#1C1E24",
+      "#E5534B",
+      "#6FCF97",
+      "#F2C14A",
+      "#79C0FF",
+      "#D2A8FF",
+      "#56D4DD",
+      "#C9CCD4",
+      "#4B5060",
+      "#FF7B72",
+      "#7EE787",
+      "#FFD580",
+      "#A5D6FF",
+      "#E2C5FF",
+      "#8AE9F0",
+      "#F2F3F6"
+    ]
+  }
+}

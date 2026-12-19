@@ -152,7 +152,7 @@ func newNew() *cobra.Command {
 			return runAttach(c, paneID)
 		},
 	}
-	cmd.Flags().StringVarP(&name, "session", "s", "", "session name (default: basename of cwd)")
+	cmd.Flags().StringVarP(&name, "session", "s", "", "session name (default: random, e.g. polished-savanna)")
 	cmd.Flags().StringVarP(&cwd, "cwd", "c", "", "working directory (default: current directory)")
 	cmd.Flags().BoolVarP(&detached, "detached", "d", false, "don't attach")
 	return cmd

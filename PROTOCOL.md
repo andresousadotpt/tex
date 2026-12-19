@@ -80,17 +80,23 @@ Pane    = {"id":"p_91c2","session_id":"s_7f3a","title":"zsh ~/repos/personal/tex
 | `rename_session` | `session_id`, `name` | `{"type":"ok"}` |
 | `kill_pane` | `pane_id` | `{"type":"ok"}` (SIGHUP to the process group, then removes the pane) |
 | `kill_session` | `session_id` | `{"type":"ok"}` |
+| `close_pane` | `pane_id` | `{"type":"ok"}` (hides the pane; it can be reopened with `undo_close`, see "Closing and reopening") |
+| `close_session` | `session_id` | `{"type":"ok"}` (hides the session and its panes, as `close_pane`) |
+| `undo_close` | – | `{"type":"pane_created","pane":Pane}` or `{"type":"session_created","session":Session}`; an error if nothing can be reopened |
 | `attach` | `pane_id`, `cols`, `rows` | `{"type":"ok"}` then a full `screen` event, then live updates |
 | `detach` | `pane_id` | `{"type":"ok"}` |
 | `resize` | `pane_id`, `cols`, `rows` | `{"type":"ok"}` (last writer wins in v1) |
 | `input` | `pane_id`, `data` (base64 bytes, written to the pty as-is) | none |
 | `key` | `pane_id`, `key`, `mods`, `text?`, `action` | none |
 | `paste` | `pane_id`, `text` | none (bracketed paste applied if the program enabled it) |
-| `scroll` | `pane_id`, `lines` (negative = up into scrollback, `0` = jump to bottom) | none, a `screen` event follows |
+| `scroll` | `pane_id`, `lines` (negative = up into scrollback, `0` = jump to bottom), `to?` (`"top"` / `"bottom"`), `prompts?` (move by shell prompts, negative = earlier) | none, a `screen` event follows |
+| `find` | `pane_id`, `query` (`""` or absent ends find), `step?` (`"next"` = older, `"previous"` = newer), `index?` (select match *n*, 1-based, newest first) | none, a full `screen` event with `find` follows |
+| `find_all` | `query` | `{"type":"find_results","query","results":[FindPaneMatch…]}` |
+| `set_theme` | `theme`: `{"fg","bg","cursor","palette":[16 × "#RRGGBB"]}` | `{"type":"ok"}`; every pane (and every pane created later) uses these terminal colours, and attached clients get a full `screen` event |
 | `subscribe` | – | `{"type":"ok"}`; afterwards the client receives `sessions` events on any change |
 | `shutdown` | – | `{"type":"ok"}`, then SIGHUP to every pane and the daemon exits |
 
-`new_session` defaults: `name` = basename of `cwd` (dedupe with `-2`, `-3`…),
+`new_session` defaults: `name` = a random `adjective-noun` pair such as `polished-savanna` (dedupe with `-2`, `-3`…),
 `cwd` = `$HOME`, `command` = `[$SHELL, "-l"]`, size 80×24.
 
 ### Keys
@@ -107,6 +113,11 @@ the program's current modes (application cursor keys, kitty keyboard protocol, e
 - `action`: `"press"` | `"repeat"` | `"release"`.
 
 If the daemon cannot encode a key it falls back to writing `text` as UTF-8.
+
+Unless the program has turned on xterm modifyOtherKeys (state 2) or the kitty keyboard
+protocol, the daemon never sends `CSI 27 ; mods ; code ~`. It sends the key's legacy bytes
+instead, with an ESC prefix when alt is held: ⇧↵ and ⌃↵ send `\r`, ⇧⎋ sends ESC. Shells
+that never asked for those sequences would otherwise print their tail (`;2;13~`).
 Clients may always use `input` for raw bytes instead (the CLI `attach` does, since it
 already receives encoded bytes from the outer terminal).
 
@@ -136,6 +147,11 @@ Sent for each attached pane: a full snapshot right after `attach`, `resize` and
   (`1` single, `2` double, `3` curly), `x` strikethrough, `inv` inverse (already applied to
   fg/bg by the daemon; informational), `blink`.
 - `scrollback.offset` > 0 means the viewport is scrolled up that many lines.
+- `find` (optional) is present in every `screen` event for a pane while find is active
+  on it, and absent otherwise: `{"query","total","selected","matches":[{"y","x","w","sel"?}]}`.
+  `selected` is 1-based (`0` = none). `matches` are the visible matches as row
+  segments (`w` cells from column `x` of viewport row `y`); `sel: true` marks the
+  selected match.
 
 ### Other events
 | type | fields | meaning |
@@ -145,6 +161,26 @@ Sent for each attached pane: a full snapshot right after `attach`, `resize` and
 | `pane_exited` | `pane_id`, `exit_code` | process ended; the pane stays listed |
 | `sessions` | `sessions` | pushed to subscribers whenever sessions/panes change (debounced 100 ms) |
 | `cwd` | `pane_id`, `cwd` | OSC 7 cwd changed |
+
+### Find
+
+```json
+FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
+                 "lines":[{"index":1,"text":"~/repos/personal/tex","x":17,"w":3}]}
+```
+- Matching is byte-for-byte except that ASCII letters ignore case. It covers the
+  screen and the scrollback.
+- `find` state belongs to the pane, so every client attached to it sees the same
+  query and selection (last writer wins, as with `resize`). A new query selects the
+  newest match; selecting a match scrolls the viewport to it only if it is off screen.
+  The daemon keeps the count and highlights up to date as output arrives.
+- `find_all` searches every pane once and doesn't change any pane's find state.
+  `results` lists only panes with matches, in session and pane order. `lines` holds
+  the lines of the pane's newest 5 matches: `index` is the match number to pass to
+  `find`, and the match covers `w` cells from column `x` of `text` (soft-wrapped lines
+  are joined; `text` is cut at 240 characters).
+- `scroll` with `prompts` needs the shell to mark prompts with OSC 133 (shell
+  integration). Without the marks the viewport doesn't move.
 
 ## Behaviour details (v1, as implemented)
 
@@ -163,6 +199,28 @@ Sent for each attached pane: a full snapshot right after `attach`, `resize` and
   reported to programs is fixed at 8×16 per cell (proposal: optional `cell_w`/`cell_h` on
   `attach`/`resize`).
 
+### Closing and reopening
+
+- `close_pane` / `close_session` don't stop anything at once. The pane (or the session with
+  all its panes) disappears from `list` and `sessions` events, attached clients are
+  detached, and requests naming it fail with "no pane" / "no session", but the process
+  keeps running and its output keeps being processed.
+- Closed items go on one daemon-wide stack (not per connection, so it survives an app
+  restart). It holds at most 20 items; pushing a 21st kills the oldest. Each item is
+  killed (SIGHUP, exactly as `kill_pane`) 10 minutes after it was closed, unless it was
+  reopened first.
+- `undo_close` reopens the newest item on the stack. A pane goes back into its session at
+  its old position (panes stay ordered by `created_at`); if its session is gone, the
+  session is recreated with its old id, name and `created_at`. A session comes back with
+  its old id and panes. Ids never change. A reopened name that is taken meanwhile is
+  deduped like `new_session` names. The reply is `pane_created` or `session_created`.
+- A closed pane whose process exits is still reopened (status `exited`). Its
+  `pane_exited` event goes to nobody, since no client is attached and it isn't listed.
+- Closing the last pane of a session hides the session too; reopening the pane brings it back.
+- `status` counts listed panes and sessions only, not closed ones.
+- `shutdown` kills closed items too. `kill_pane` / `kill_session` still kill at once and
+  don't touch the stack.
+
 ## Contract tests
 
 `protocol/fixtures/{requests,replies,events}/*.json` holds one canonical message per type,
@@ -180,6 +238,10 @@ daemon's own environment (which it captured from the login shell at startup with
 `$SHELL -l -c env`, so PATH matches what the user has in Terminal).
 
 ## Theme (v1, owned by the daemon)
+
+The daemon resolves colours, so the theme lives there. It starts with the default below;
+a client can replace it with `set_theme` (the app sends its chosen theme after every
+`hello`). The theme is daemon-wide and is not saved across daemon restarts.
 
 Default fg `#C9CCD4`, bg `#0D0E11`, cursor `#FF7A1F`, 16-colour palette:
 `#1C1E24 #E5534B #6FCF97 #F2C14A #79C0FF #D2A8FF #56D4DD #C9CCD4`

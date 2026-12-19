@@ -215,6 +215,54 @@ struct ScreenRun: Decodable {
 
 struct ScreenLine: Decodable { var y: Int; var runs: [ScreenRun] }
 
+/// One row segment of a find match: `w` cells from column `x` of viewport row `y`.
+struct FindSegment: Decodable, Equatable {
+    var y: Int
+    var x: Int
+    var w: Int
+    var sel: Bool
+    enum CodingKeys: String, CodingKey { case y, x, w, sel }
+    init(y: Int, x: Int, w: Int, sel: Bool) { self.y = y; self.x = x; self.w = w; self.sel = sel }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        y = try c.decode(Int.self, forKey: .y)
+        x = try c.decode(Int.self, forKey: .x)
+        w = try c.decode(Int.self, forKey: .w)
+        sel = (try? c.decodeIfPresent(Bool.self, forKey: .sel)) ?? false
+    }
+}
+
+/// A pane's find state (`screen.find`), present while find is active on it.
+struct FindInfo: Decodable, Equatable {
+    var query: String
+    var total: Int
+    /// 1-based; 0 = no match selected.
+    var selected: Int
+    var matches: [FindSegment]
+    enum CodingKeys: String, CodingKey { case query, total, selected, matches }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        query = (try? c.decodeIfPresent(String.self, forKey: .query)) ?? ""
+        total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? 0
+        selected = (try? c.decodeIfPresent(Int.self, forKey: .selected)) ?? 0
+        matches = (try? c.decodeIfPresent([FindSegment].self, forKey: .matches)) ?? []
+    }
+}
+
+/// Reply to `find_all`.
+struct FindResults: Decodable {
+    struct Line: Decodable, Hashable { var index: Int; var text: String; var x: Int; var w: Int }
+    struct PaneMatch: Decodable {
+        var paneID: String
+        var sessionID: String
+        var total: Int
+        var lines: [Line]
+        enum CodingKeys: String, CodingKey { case total, lines, paneID = "pane_id", sessionID = "session_id" }
+    }
+    var query: String
+    var results: [PaneMatch]
+}
+
 struct ScreenEvent: Decodable {
     var paneID: String
     var full: Bool
@@ -225,8 +273,9 @@ struct ScreenEvent: Decodable {
     var scrollback: ScrollbackInfo?
     var styles: [String: CellStyle]?
     var lines: [ScreenLine]
+    var find: FindInfo?
     enum CodingKeys: String, CodingKey {
-        case full, cols, rows, colors, cursor, scrollback, styles, lines, paneID = "pane_id"
+        case full, cols, rows, colors, cursor, scrollback, styles, lines, find, paneID = "pane_id"
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -239,6 +288,7 @@ struct ScreenEvent: Decodable {
         scrollback = try? c.decodeIfPresent(ScrollbackInfo.self, forKey: .scrollback)
         styles = try? c.decodeIfPresent([String: CellStyle].self, forKey: .styles)
         lines = (try? c.decodeIfPresent([ScreenLine].self, forKey: .lines)) ?? []
+        find = try? c.decodeIfPresent(FindInfo.self, forKey: .find)
     }
 }
 
@@ -258,6 +308,10 @@ enum Req {
     static func detach(_ pane: String) -> Msg { ["type": "detach", "pane_id": pane] }
     static func killPane(_ pane: String) -> Msg { ["type": "kill_pane", "pane_id": pane] }
     static func killSession(_ s: String) -> Msg { ["type": "kill_session", "session_id": s] }
+    /// Hides a pane but keeps it reopenable with `undo_close` (see "Closing and reopening").
+    static func closePane(_ pane: String) -> Msg { ["type": "close_pane", "pane_id": pane] }
+    static func closeSession(_ s: String) -> Msg { ["type": "close_session", "session_id": s] }
+    static func undoClose() -> Msg { ["type": "undo_close"] }
     static func renameSession(_ s: String, name: String) -> Msg { ["type": "rename_session", "session_id": s, "name": name] }
     static func newSession(name: String?, cwd: String?, command: [String]? = nil, cols: Int, rows: Int) -> Msg {
         var o: Msg = ["type": "new_session", "cols": cols, "rows": rows]
@@ -281,4 +335,20 @@ enum Req {
     }
     static func paste(_ pane: String, _ text: String) -> Msg { ["type": "paste", "pane_id": pane, "text": text] }
     static func scroll(_ pane: String, lines: Int) -> Msg { ["type": "scroll", "pane_id": pane, "lines": lines] }
+    /// `to`: "top" / "bottom".
+    static func scroll(_ pane: String, to: String) -> Msg { ["type": "scroll", "pane_id": pane, "to": to] }
+    /// Moves by shell prompts (OSC 133); negative = earlier.
+    static func scroll(_ pane: String, prompts: Int) -> Msg { ["type": "scroll", "pane_id": pane, "prompts": prompts] }
+    /// Sets the pane's find query ("" ends find). `step`: "next" (older) / "previous" (newer);
+    /// `index` selects match n (1-based, newest first).
+    static func find(_ pane: String, query: String, step: String? = nil, index: Int? = nil) -> Msg {
+        var o: Msg = ["type": "find", "pane_id": pane]
+        if !query.isEmpty { o["query"] = query }
+        if let step { o["step"] = step }
+        if let index, index > 0 { o["index"] = index }
+        return o
+    }
+    static func findAll(_ query: String) -> Msg { ["type": "find_all", "query": query] }
+    /// Terminal colours for every pane (`{"fg","bg","cursor","palette":[16]}`), daemon-wide.
+    static func setTheme(_ colors: [String: Any]) -> Msg { ["type": "set_theme", "theme": colors] }
 }

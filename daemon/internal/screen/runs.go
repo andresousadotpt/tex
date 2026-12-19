@@ -123,6 +123,7 @@ type Frame struct {
 	Cursor     proto.Cursor
 	Scrollback proto.Scrollback
 	Lines      []FrameLine
+	Find       *proto.Find
 }
 
 // FrameLine is one row of a Frame with its runs already built.
@@ -167,6 +168,7 @@ func (t *StyleTable) Encode(f *Frame) *proto.Screen {
 		Colors:     f.Colors,
 		Cursor:     f.Cursor,
 		Scrollback: f.Scrollback,
+		Find:       f.Find,
 		Styles:     map[string]proto.StyleAttrs{},
 		Lines:      make([]proto.Line, 0, len(f.Lines)),
 	}

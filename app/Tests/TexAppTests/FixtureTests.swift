@@ -45,6 +45,10 @@ final class FixtureTests: XCTestCase {
             case "bell": _ = try d.decode(PaneBellMsg.self, from: data)
             case "pane_exited": _ = try d.decode(PaneExitedMsg.self, from: data)
             case "cwd": _ = try d.decode(PaneCwdMsg.self, from: data)
+            case "find_results":
+                let r = try d.decode(FindResults.self, from: data)
+                XCTAssertFalse(r.results.isEmpty, name)
+                XCTAssertFalse(r.results[0].lines.isEmpty, name)
             case "ok", "error": XCTAssertNotNil(env.re, name)
             default: XCTFail("unhandled fixture type \(env.type) in \(name)")
             }
@@ -67,6 +71,24 @@ final class FixtureTests: XCTestCase {
         XCTAssertNotNil(dirty)
         XCTAssertTrue(dirty!.contains(3))
         XCTAssertTrue(buf.rowText(0).hasPrefix("~/tex"), "untouched rows survive a partial update")
+    }
+
+    func testFindStateAppliesToBuffer() throws {
+        let d = JSONDecoder()
+        let ev = try d.decode(ScreenEvent.self, from: Data(contentsOf: Self.root.appendingPathComponent("events/screen_find.json")))
+        let f = try XCTUnwrap(ev.find)
+        XCTAssertEqual(f.query, "tex")
+        XCTAssertEqual(f.selected, 1)
+        XCTAssertEqual(f.matches.filter(\.sel).count, 1)
+        let buf = TerminalBuffer()
+        let full = try d.decode(ScreenEvent.self, from: Data(contentsOf: Self.root.appendingPathComponent("events/screen_full.json")))
+        _ = buf.apply(full, styles: [:])
+        XCTAssertNil(buf.find)
+        let dirty = try XCTUnwrap(buf.apply(ev, styles: [:]))
+        XCTAssertEqual(buf.find, f)
+        XCTAssertTrue(dirty.contains(0) && dirty.contains(2), "rows with highlights redraw")
+        _ = buf.apply(full, styles: [:])
+        XCTAssertNil(buf.find, "a screen event without find ends it")
     }
 
     func testStyleFlagsDecode() throws {
@@ -96,6 +118,9 @@ final class FixtureTests: XCTestCase {
             case "detach": return Req.detach(pane)
             case "kill_pane": return Req.killPane(pane)
             case "kill_session": return Req.killSession(sid)
+            case "close_pane": return Req.closePane(pane)
+            case "close_session": return Req.closeSession(sid)
+            case "undo_close": return Req.undoClose()
             case "rename_session": return Req.renameSession(sid, name: f["name"] as? String ?? "")
             case "new_session": return Req.newSession(name: f["name"] as? String, cwd: f["cwd"] as? String,
                                                       command: f["command"] as? [String], cols: cols, rows: rows)
@@ -106,7 +131,14 @@ final class FixtureTests: XCTestCase {
                 let bytes = Data(base64Encoded: f["data"] as? String ?? "") ?? Data()
                 return Req.input(pane, String(decoding: bytes, as: UTF8.self))
             case "paste": return Req.paste(pane, f["text"] as? String ?? "")
-            case "scroll": return Req.scroll(pane, lines: f["lines"] as? Int ?? 0)
+            case "scroll":
+                if let to = f["to"] as? String { return Req.scroll(pane, to: to) }
+                if let n = f["prompts"] as? Int { return Req.scroll(pane, prompts: n) }
+                return Req.scroll(pane, lines: f["lines"] as? Int ?? 0)
+            case "find": return Req.find(pane, query: f["query"] as? String ?? "", step: f["step"] as? String,
+                                         index: f["index"] as? Int)
+            case "find_all": return Req.findAll(f["query"] as? String ?? "")
+            case "set_theme": return Req.setTheme(f["theme"] as? [String: Any] ?? [:])
             default: return nil
             }
         }

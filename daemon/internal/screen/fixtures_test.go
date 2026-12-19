@@ -95,6 +95,10 @@ func buildFixtures(t *testing.T) map[string]any {
 	title, cwd, bells := "vim PROTOCOL.md", "/Users/me/repos/personal/tex/app", 3
 
 	full, partial := screenFixtures(t)
+	withFind := *partial
+	withFind.Find = &proto.Find{Query: "tex", Total: 3, Selected: 1, Matches: []proto.FindMatch{
+		{Y: 0, X: 18, W: 3, Sel: true}, {Y: 2, X: 4, W: 3},
+	}}
 
 	return map[string]any{
 		// Requests.
@@ -113,8 +117,20 @@ func buildFixtures(t *testing.T) map[string]any {
 		"requests/key":            proto.Request{Type: "key", PaneID: "p_91c2", Key: "KeyC", Mods: []string{"ctrl"}, Text: "", Action: "press"},
 		"requests/paste":          proto.Request{Type: "paste", PaneID: "p_91c2", Text: "line one\nline two"},
 		"requests/scroll":         proto.Request{Type: "scroll", PaneID: "p_91c2", Lines: -5},
-		"requests/subscribe":      proto.Request{Type: "subscribe", ID: id(12)},
-		"requests/shutdown":       proto.Request{Type: "shutdown", ID: id(13)},
+		"requests/scroll_to":      proto.Request{Type: "scroll", PaneID: "p_91c2", To: "top"},
+		"requests/scroll_prompts": proto.Request{Type: "scroll", PaneID: "p_91c2", Prompts: -1},
+		"requests/find":           proto.Request{Type: "find", PaneID: "p_91c2", Query: "tex", Step: "next"},
+		"requests/find_index":     proto.Request{Type: "find", PaneID: "p_91c2", Query: "tex", Index: 2},
+		"requests/find_all":       proto.Request{Type: "find_all", ID: id(14), Query: "tex"},
+		"requests/set_theme": proto.Request{Type: "set_theme", ID: id(18), Theme: &proto.ThemeColors{
+			Fg: "#C9CCD4", Bg: "#0D0E11", Cursor: "#FF7A1F",
+			Palette: []string{"#1C1E24", "#E5534B", "#6FCF97", "#F2C14A", "#79C0FF", "#D2A8FF", "#56D4DD", "#C9CCD4",
+				"#4B5060", "#FF7B72", "#7EE787", "#FFD580", "#A5D6FF", "#E2C5FF", "#8AE9F0", "#F2F3F6"}}},
+		"requests/close_pane":    proto.Request{Type: "close_pane", ID: id(15), PaneID: "p_04ab"},
+		"requests/close_session": proto.Request{Type: "close_session", ID: id(16), SessionID: "s_7f3a"},
+		"requests/undo_close":    proto.Request{Type: "undo_close", ID: id(17)},
+		"requests/subscribe":     proto.Request{Type: "subscribe", ID: id(12)},
+		"requests/shutdown":      proto.Request{Type: "shutdown", ID: id(13)},
 
 		// Replies.
 		"replies/hello_ok":        proto.HelloOK{Type: "hello_ok", Re: id(1), Version: 1, PID: 5945, StartedAt: ts, Engine: "libghostty-vt 0.1.0", DaemonVersion: "0.1.0"},
@@ -123,11 +139,18 @@ func buildFixtures(t *testing.T) map[string]any {
 		"replies/session_created": proto.SessionCreated{Type: "session_created", Re: id(4), Session: proto.Session{ID: "s_7f3a", Name: "tex", CreatedAt: ts, Panes: []proto.Pane{running}}},
 		"replies/pane_created":    proto.PaneCreated{Type: "pane_created", Re: id(5), Pane: running},
 		"replies/ok":              proto.OK{Type: "ok", Re: id(6)},
-		"replies/error":           proto.Error{Type: "error", Re: id(7), Message: `no pane "p_dead"`},
+		"replies/find_results": proto.FindResults{Type: "find_results", Re: id(14), Query: "tex", Results: []proto.FindPaneMatch{
+			{PaneID: "p_91c2", SessionID: "s_7f3a", Total: 3, Lines: []proto.FindLine{
+				{Index: 1, Text: "~/repos/personal/tex", X: 17, W: 3},
+				{Index: 2, Text: "cd tex && make test", X: 3, W: 3},
+			}},
+		}},
+		"replies/error": proto.Error{Type: "error", Re: id(7), Message: `no pane "p_dead"`},
 
 		// Events.
 		"events/screen_full":    full,
 		"events/screen_partial": partial,
+		"events/screen_find":    &withFind,
 		"events/title":          proto.PaneEvent{Type: "title", PaneID: "p_91c2", Title: &title},
 		"events/bell":           proto.PaneEvent{Type: "bell", PaneID: "p_91c2", BellCount: &bells},
 		"events/pane_exited":    proto.PaneExited{Type: "pane_exited", PaneID: "p_04ab", ExitCode: 0},

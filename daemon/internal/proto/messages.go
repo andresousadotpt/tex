@@ -35,6 +35,25 @@ type Request struct {
 	Text   string   `json:"text,omitempty"`
 	Action string   `json:"action,omitempty"`
 	Lines  int      `json:"lines,omitempty"`
+
+	// scroll: To is "top" or "bottom"; Prompts moves by shell prompts (OSC 133).
+	To      string `json:"to,omitempty"`
+	Prompts int    `json:"prompts,omitempty"`
+	// find: Query is the text to find ("" ends find); Step is "next" or "previous".
+	Query string `json:"query,omitempty"`
+	Step  string `json:"step,omitempty"`
+	// find: Index (1-based, newest first) selects that match instead of stepping.
+	Index int `json:"index,omitempty"`
+	// set_theme: the terminal colours to use from now on.
+	Theme *ThemeColors `json:"theme,omitempty"`
+}
+
+// ThemeColors is the terminal theme a client sends with set_theme.
+type ThemeColors struct {
+	Fg      string   `json:"fg"`
+	Bg      string   `json:"bg"`
+	Cursor  string   `json:"cursor"`
+	Palette []string `json:"palette"` // exactly 16 "#RRGGBB" entries, ANSI 0–15
 }
 
 // Pane mirrors the Pane object in PROTOCOL.md.
@@ -157,6 +176,52 @@ type Screen struct {
 	Scrollback Scrollback            `json:"scrollback"`
 	Styles     map[string]StyleAttrs `json:"styles"`
 	Lines      []Line                `json:"lines"`
+	Find       *Find                 `json:"find,omitempty"`
+}
+
+// Find is the pane's find state, present in every screen event while find is active.
+// Selected is 1-based (0 = no match selected); Matches are the visible matches as
+// viewport row segments.
+type Find struct {
+	Query    string      `json:"query"`
+	Total    int         `json:"total"`
+	Selected int         `json:"selected"`
+	Matches  []FindMatch `json:"matches"`
+}
+
+// FindResults is the reply to find_all: every pane with at least one match, in
+// session and pane order.
+type FindResults struct {
+	Type    string          `json:"type"`
+	Re      *int64          `json:"re,omitempty"`
+	Query   string          `json:"query"`
+	Results []FindPaneMatch `json:"results"`
+}
+
+// FindPaneMatch is one pane's matches: the total and the lines of its newest few.
+type FindPaneMatch struct {
+	PaneID    string     `json:"pane_id"`
+	SessionID string     `json:"session_id"`
+	Total     int        `json:"total"`
+	Lines     []FindLine `json:"lines"`
+}
+
+// FindLine is the line a match is on. Index is the match's 1-based position, newest
+// first (pass it to find as index); the match covers W cells from column X of Text.
+type FindLine struct {
+	Index int    `json:"index"`
+	Text  string `json:"text"`
+	X     int    `json:"x"`
+	W     int    `json:"w"`
+}
+
+// FindMatch is one row segment of a match: W cells starting at column X of row Y.
+// Sel marks segments of the selected match.
+type FindMatch struct {
+	Y   int  `json:"y"`
+	X   int  `json:"x"`
+	W   int  `json:"w"`
+	Sel bool `json:"sel,omitempty"`
 }
 
 // Colors are the pane's current default colours.

@@ -27,6 +27,30 @@ func DefaultTheme() Theme {
 	return t
 }
 
+// ThemeFrom validates and converts a set_theme payload.
+func ThemeFrom(c proto.ThemeColors) (Theme, error) {
+	var t Theme
+	var err error
+	if t.Fg, err = ParseHex(c.Fg); err != nil {
+		return t, fmt.Errorf("theme fg: %w", err)
+	}
+	if t.Bg, err = ParseHex(c.Bg); err != nil {
+		return t, fmt.Errorf("theme bg: %w", err)
+	}
+	if t.Cursor, err = ParseHex(c.Cursor); err != nil {
+		return t, fmt.Errorf("theme cursor: %w", err)
+	}
+	if len(c.Palette) != 16 {
+		return t, fmt.Errorf("theme palette: want 16 colours, got %d", len(c.Palette))
+	}
+	for i, h := range c.Palette {
+		if t.Palette16[i], err = ParseHex(h); err != nil {
+			return t, fmt.Errorf("theme palette %d: %w", i, err)
+		}
+	}
+	return t, nil
+}
+
 func must(h string) RGB {
 	c, err := ParseHex(h)
 	if err != nil {

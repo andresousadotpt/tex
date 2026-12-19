@@ -5,9 +5,12 @@ import (
 	"testing"
 )
 
-func TestDefaultSessionNameAndDedupe(t *testing.T) {
-	if got := DefaultSessionName("/Users/me/repos/personal/tex/"); got != "tex" {
-		t.Fatalf("basename: %q", got)
+func TestRandomSessionNameAndDedupe(t *testing.T) {
+	for range 50 {
+		a, n, ok := strings.Cut(RandomSessionName(), "-")
+		if !ok || a == "" || n == "" || strings.Contains(n, "-") {
+			t.Fatalf("not adjective-noun: %q-%q", a, n)
+		}
 	}
 	taken := map[string]bool{"tex": true, "tex-2": true}
 	if got := UniqueName("tex", func(n string) bool { return taken[n] }); got != "tex-3" {

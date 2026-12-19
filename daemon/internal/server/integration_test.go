@@ -119,7 +119,7 @@ func TestDaemonSessionSurvivesClientDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := created.Session
-	if sess.Name != filepath.Base(cwd) || len(sess.Panes) != 1 || !strings.HasPrefix(sess.ID, "s_") {
+	if a, n, ok := strings.Cut(sess.Name, "-"); !ok || a == "" || n == "" || len(sess.Panes) != 1 || !strings.HasPrefix(sess.ID, "s_") {
 		t.Fatalf("session: %+v", sess)
 	}
 	pane := sess.Panes[0]
@@ -129,7 +129,7 @@ func TestDaemonSessionSurvivesClientDisconnect(t *testing.T) {
 
 	// Same name again is deduplicated.
 	var second proto.SessionCreated
-	if err := c1.Call(&proto.Request{Type: "new_session", Cwd: cwd, Command: []string{"/bin/sh"}}, &second); err != nil {
+	if err := c1.Call(&proto.Request{Type: "new_session", Name: sess.Name, Cwd: cwd, Command: []string{"/bin/sh"}}, &second); err != nil {
 		t.Fatal(err)
 	}
 	if second.Session.Name != sess.Name+"-2" {
@@ -367,4 +367,45 @@ func TestSlowClientDoesNotBlockPane(t *testing.T) {
 			sawDrop = true
 		}
 	}
+}
+
+func TestSetThemeRecoloursPanes(t *testing.T) {
+	socket, _, _ := startDaemon(t)
+	c := dial(t, socket)
+	defer c.Close()
+	var created proto.SessionCreated
+	if err := c.Call(&proto.Request{Type: "new_session", Cwd: t.TempDir(), Command: []string{"/bin/sh"}, Cols: 80, Rows: 24}, &created); err != nil {
+		t.Fatal(err)
+	}
+	paneID := created.Session.Panes[0].ID
+	if err := c.Call(&proto.Request{Type: "attach", PaneID: paneID, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, c, "screen", 5*time.Second, nil)
+
+	pal := []string{"#222222", "#D96A4D", "#9AAB84", "#CFAE7A", "#8AA0B4", "#B193A8", "#8FAFA8", "#B5B1AB",
+		"#5F5C58", "#E8886E", "#B3C39D", "#E0C493", "#A4B9CC", "#C8ADC0", "#A8C7C0", "#EFECE7"}
+	if err := c.Call(&proto.Request{Type: "set_theme", Theme: &proto.ThemeColors{Fg: "#D6D2CC", Bg: "#1A1A1A", Cursor: "#E05D3A", Palette: pal[:15]}}, nil); err == nil {
+		t.Fatal("15-colour palette should be rejected")
+	}
+	if err := c.Call(&proto.Request{Type: "set_theme", Theme: &proto.ThemeColors{Fg: "#D6D2CC", Bg: "#1A1A1A", Cursor: "#E05D3A", Palette: pal}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, c, "screen", 5*time.Second, func(p []byte) bool {
+		s := decodeScreen(t, p)
+		return s.Full && s.Colors.Bg == "#1A1A1A" && s.Colors.Fg == "#D6D2CC" && s.Colors.Cursor == "#E05D3A"
+	})
+
+	// New panes start with the new theme.
+	var second proto.PaneCreated
+	if err := c.Call(&proto.Request{Type: "new_pane", SessionID: created.Session.ID, Command: []string{"/bin/sh"}, Cols: 80, Rows: 24}, &second); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Call(&proto.Request{Type: "attach", PaneID: second.Pane.ID, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, c, "screen", 5*time.Second, func(p []byte) bool {
+		s := decodeScreen(t, p)
+		return s.PaneID == second.Pane.ID && s.Colors.Bg == "#1A1A1A"
+	})
 }

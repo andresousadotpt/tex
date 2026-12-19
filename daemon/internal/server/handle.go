@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"tex/internal/proto"
+	"tex/internal/screen"
 )
 
 func (s *Server) handleConn(c *Conn) {
@@ -133,6 +134,32 @@ func (s *Server) dispatch(c *Conn, r *proto.Request) {
 		}
 		c.reply(ok(r.ID))
 
+	case "close_pane":
+		if err := s.closePane(r.PaneID); err != nil {
+			fail(err)
+			return
+		}
+		c.reply(ok(r.ID))
+
+	case "close_session":
+		if err := s.closeSession(r.SessionID); err != nil {
+			fail(err)
+			return
+		}
+		c.reply(ok(r.ID))
+
+	case "undo_close":
+		p, ss, err := s.undoClose()
+		if err != nil {
+			fail(err)
+			return
+		}
+		if ss != nil {
+			c.reply(proto.SessionCreated{Type: "session_created", Re: r.ID, Session: s.sessionInfo(ss)})
+			return
+		}
+		c.reply(proto.PaneCreated{Type: "pane_created", Re: r.ID, Pane: p.Info()})
+
 	case "attach":
 		p, err := s.pane(r.PaneID)
 		if err != nil {
@@ -196,7 +223,31 @@ func (s *Server) dispatch(c *Conn, r *proto.Request) {
 			fail(err)
 			return
 		}
-		p.Scroll(r.Lines)
+		p.Scroll(r.Lines, r.To, r.Prompts)
+
+	case "find":
+		p, err := s.pane(r.PaneID)
+		if err != nil {
+			fail(err)
+			return
+		}
+		p.Find(r.Query, r.Step, r.Index)
+
+	case "find_all":
+		c.reply(proto.FindResults{Type: "find_results", Re: r.ID, Query: r.Query, Results: s.findAll(r.Query)})
+
+	case "set_theme":
+		if r.Theme == nil {
+			fail(errors.New("theme is required"))
+			return
+		}
+		t, err := screen.ThemeFrom(*r.Theme)
+		if err != nil {
+			fail(err)
+			return
+		}
+		s.setTheme(t)
+		c.reply(ok(r.ID))
 
 	case "subscribe":
 		c.mu.Lock()

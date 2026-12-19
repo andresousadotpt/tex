@@ -1,0 +1,26 @@
+{
+  "type": "find_results",
+  "re": 14,
+  "query": "tex",
+  "results": [
+    {
+      "pane_id": "p_91c2",
+      "session_id": "s_7f3a",
+      "total": 3,
+      "lines": [
+        {
+          "index": 1,
+          "text": "~/repos/personal/tex",
+          "x": 17,
+          "w": 3
+        },
+        {
+          "index": 2,
+          "text": "cd tex \u0026\u0026 make test",
+          "x": 3,
+          "w": 3
+        }
+      ]
+    }
+  ]
+}

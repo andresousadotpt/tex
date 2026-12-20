@@ -91,6 +91,9 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     private var pressedLink: ScreenLink?
     private var linkStatCache: [String: (exists: Bool, isDir: Bool)] = [:]
     private let hoverCard = LinkHoverCard()
+    /// Shows the hover card once the pointer has rested on a link for `hoverCardDelay`.
+    private var hoverCardTimer: Timer?
+    private static let hoverCardDelay: TimeInterval = 1.2
     private var linkTracking: NSTrackingArea?
     private var lastMouse: NSPoint?
     /// The terminal under the pointer, which gets ⌘ presses and releases.
@@ -1207,17 +1210,41 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         needsDisplay = true
     }
 
+    /// Tracks the link under the pointer and shows the pointing hand over it. The hand comes
+    /// from cursor rects, so AppKit keeps it while the pointer moves instead of flipping back.
+    /// The card with the link's target appears only after the pointer rests on the link.
     private func setHover(_ l: ScreenLink?) {
-        if l == nil { NSCursor.arrow.set() } else { NSCursor.pointingHand.set() }
-        guard l != hoverLink || (l != nil && hoverCard.isHidden) else { return }
+        guard l != hoverLink else { return }
         hoverLink = l
-        guard let l, let first = l.segments.first else { hoverCard.isHidden = true; return }
+        window?.invalidateCursorRects(for: self)
+        (l == nil ? NSCursor.arrow : NSCursor.pointingHand).set()
+        hoverCardTimer?.invalidate()
+        hoverCardTimer = nil
+        hoverCard.isHidden = true
+        guard l != nil else { return }
+        hoverCardTimer = Timer.scheduledTimer(withTimeInterval: Self.hoverCardDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showHoverCard() }
+        }
+    }
+
+    private func showHoverCard() {
+        hoverCardTimer = nil
+        guard let l = hoverLink, let first = l.segments.first else { return }
         // The card sits on the row above the link, or below it on the top row, like Rex's.
         let ch = fonts.cellHeight, cw = fonts.cellWidth
         let row = first.y > 0 ? first.y - 1 : (l.segments.last?.y ?? first.y) + 1
         hoverCard.show(l.label(home: NSHomeDirectory()), font: fonts.regular,
                        at: NSPoint(x: inset.left + CGFloat(first.x) * cw, y: inset.top + CGFloat(row) * ch),
                        height: ch, within: bounds.insetBy(dx: inset.left, dy: 0))
+    }
+
+    override func resetCursorRects() {
+        guard let l = hoverLink else { return }
+        let cw = fonts.cellWidth, ch = fonts.cellHeight
+        for s in l.segments {
+            addCursorRect(NSRect(x: inset.left + CGFloat(s.x) * cw, y: inset.top + CGFloat(s.y) * ch,
+                                 width: CGFloat(s.w) * cw, height: ch), cursor: .pointingHand)
+        }
     }
 
     /// Underlines every link on row `y`; the pressed link is drawn inverted, as in Rex.

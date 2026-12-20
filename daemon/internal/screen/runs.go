@@ -55,6 +55,7 @@ type Cell struct {
 	Text  string // grapheme cluster; "" means blank
 	Width int    // 1 or 2
 	Style Style
+	Link  string // OSC 8 hyperlink URI; "" means none
 }
 
 // Row is one viewport row: its index and its cells, left to right.
@@ -69,16 +70,17 @@ type StyledRun struct {
 	Count int // grapheme count
 	Width int
 	Style Style
+	Link  string // OSC 8 hyperlink URI shared by every cell of the run
 }
 
 // BuildRuns groups cells into runs where every grapheme shares a style and a
-// cell width. Trailing blank default-style cells are trimmed (the protocol
+// cell width (and hyperlink). Trailing blank default-style cells are trimmed (the protocol
 // says missing cells at the end of a row are blank with style 0).
 func BuildRuns(cells []Cell) []StyledRun {
 	end := len(cells)
 	for end > 0 {
 		c := cells[end-1]
-		if (c.Text == "" || c.Text == " ") && c.Style == (Style{}) {
+		if (c.Text == "" || c.Text == " ") && c.Style == (Style{}) && c.Link == "" {
 			end--
 			continue
 		}
@@ -96,7 +98,7 @@ func BuildRuns(cells []Cell) []StyledRun {
 		if text == "" {
 			text = " "
 		}
-		if n := len(runs); n > 0 && runs[n-1].Style == c.Style && runs[n-1].Width == w {
+		if n := len(runs); n > 0 && runs[n-1].Style == c.Style && runs[n-1].Width == w && runs[n-1].Link == c.Link {
 			sb.WriteString(text)
 			runs[n-1].Count++
 			continue
@@ -106,7 +108,7 @@ func BuildRuns(cells []Cell) []StyledRun {
 			sb.Reset()
 		}
 		sb.WriteString(text)
-		runs = append(runs, StyledRun{Count: 1, Width: w, Style: c.Style})
+		runs = append(runs, StyledRun{Count: 1, Width: w, Style: c.Style, Link: c.Link})
 	}
 	if n := len(runs); n > 0 {
 		runs[n-1].Text = sb.String()
@@ -180,7 +182,7 @@ func (t *StyleTable) Encode(f *Frame) *proto.Screen {
 			if _, ok := out.Styles[key]; !ok {
 				out.Styles[key] = r.Style.Attrs()
 			}
-			pl.Runs = append(pl.Runs, proto.Run{T: r.Text, S: id, W: r.Width})
+			pl.Runs = append(pl.Runs, proto.Run{T: r.Text, S: id, W: r.Width, L: r.Link})
 		}
 		out.Lines = append(out.Lines, pl)
 	}

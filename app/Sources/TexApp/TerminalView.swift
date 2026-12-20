@@ -83,6 +83,20 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     /// Items QLPreviewPanel shows while this view controls it.
     private var quickLookItems: QuickLookItems?
 
+    // ⌘-click links (ScreenLinks.swift). `linkMode` is on while ⌘ is held over this view.
+    private var linkMode = false
+    private var screenLinks: [ScreenLink] = []
+    private var hoverLink: ScreenLink?
+    /// The link a ⌘-click went down on; it opens if the button comes up on it too.
+    private var pressedLink: ScreenLink?
+    private var linkStatCache: [String: (exists: Bool, isDir: Bool)] = [:]
+    private let hoverCard = LinkHoverCard()
+    private var linkTracking: NSTrackingArea?
+    private var lastMouse: NSPoint?
+    /// The terminal under the pointer, which gets ⌘ presses and releases.
+    private static weak var hovered: TerminalView?
+    private static var flagsMonitor: Any?
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -95,6 +109,11 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
                                                name: TerminalPrefs.changed, object: nil)
         copyBadge.isHidden = true
         addSubview(copyBadge)
+        hoverCard.isHidden = true
+        addSubview(hoverCard)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
+                                               name: NSWindow.didResignKeyNotification, object: nil)
+        Self.installFlagsMonitor()
     }
 
     @objc private func prefsChanged() {
@@ -171,6 +190,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     func screenUpdated(dirty: IndexSet?) {
+        if linkMode { refreshLinks() }
         if let f = buffer?.find, f != lastFind || lastFind == nil {
             if f.query.isEmpty != (lastFind?.query.isEmpty ?? true) { needsDisplay = true }
             lastFind = f; onFindChanged?(f)
@@ -203,6 +223,14 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         let x = Int(((p.x - inset.left) / fonts.cellWidth).rounded(.down))
         let y = Int(((p.y - inset.top) / fonts.cellHeight).rounded(.down))
         return (min(max(0, x), (b?.cols ?? 80)), min(max(0, y), (b?.rows ?? 24) - 1))
+    }
+
+    /// The cell under `p`, or nil outside the grid.
+    private func cellIfInside(_ p: NSPoint) -> (x: Int, y: Int)? {
+        guard let b = buffer else { return nil }
+        let fx = (p.x - inset.left) / fonts.cellWidth, fy = (p.y - inset.top) / fonts.cellHeight
+        guard fx >= 0, fy >= 0, Int(fx) < b.cols, Int(fy) < b.rows else { return nil }
+        return (Int(fx), Int(fy))
     }
 
     // MARK: drawing
@@ -270,6 +298,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
                     ctx.fill(CGRect(x: inset.left + d.x, y: top + ch / 2, width: d.w, height: 1))
                 }
             }
+            if linkMode { drawLinks(row: y, buf: buf, ctx: ctx, top: top, baseline: baseline) }
         }
         if copyMode != nil { drawCopyCursor(ctx: ctx, buf: buf) } else {
             drawCursorEffect(ctx: ctx)
@@ -710,6 +739,15 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
+        if event.modifierFlags.contains(.command), copyMode == nil {
+            updateLinkMode(flags: event.modifierFlags, at: p)
+            if let l = link(at: p) {
+                clearSelection()
+                pressedLink = l
+                needsDisplay = true
+                return
+            }
+        }
         let c = cellAt(p)
         if var cm = copyMode, let buf = buffer {
             // In copy mode a click moves the copy cursor.
@@ -746,6 +784,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if pressedLink != nil { return }
         guard selAnchor != nil, copyMode == nil else { return }
         let p = convert(event.locationInWindow, from: nil)
         var c = cellAt(p)
@@ -762,6 +801,12 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let l = pressedLink {
+            pressedLink = nil
+            needsDisplay = true
+            if link(at: convert(event.locationInWindow, from: nil)) == l { LinkOpener.open(l, from: window) }
+            return
+        }
         if let a = selAnchor, let h = selHead, a == h { clearSelection(); return }
         // Settings › Terminal › Copy on selection.
         if copyMode == nil, TerminalPrefs.copyOnSelection, let t = selectedText, !t.isEmpty {
@@ -1067,6 +1112,140 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         panel.dataSource = nil
         panel.delegate = nil
         quickLookItems = nil
+    }
+
+    // MARK: ⌘-click links
+
+    private static func installFlagsMonitor() {
+        guard flagsMonitor == nil else { return }
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { e in
+            if let v = hovered { v.updateLinkMode(flags: e.modifierFlags, at: v.lastMouse) }
+            return e
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard linkTracking == nil else { return }
+        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                               owner: self, userInfo: nil)
+        addTrackingArea(t)
+        linkTracking = t
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        Self.hovered = self
+        let p = convert(event.locationInWindow, from: nil)
+        lastMouse = p
+        updateLinkMode(flags: event.modifierFlags, at: p)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        Self.hovered = self
+        let p = convert(event.locationInWindow, from: nil)
+        lastMouse = p
+        updateLinkMode(flags: event.modifierFlags, at: p)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if Self.hovered === self { Self.hovered = nil }
+        lastMouse = nil
+        endLinkMode()
+    }
+
+    @objc private func windowResignedKey(_ n: Notification) {
+        if (n.object as? NSWindow) === window { endLinkMode() }
+    }
+
+    /// Turns link mode on while ⌘ alone (or with ⇧) is held over the view, and tracks the
+    /// link under the pointer.
+    private func updateLinkMode(flags: NSEvent.ModifierFlags, at p: NSPoint?) {
+        let mods = flags.intersection([.command, .option, .control])
+        guard mods == .command, copyMode == nil, buffer?.hasContent == true, window?.isKeyWindow == true, let p else {
+            endLinkMode()
+            return
+        }
+        if !linkMode {
+            linkMode = true
+            linkStatCache.removeAll()
+            refreshLinks()
+            needsDisplay = true
+        }
+        setHover(link(at: p))
+    }
+
+    private func endLinkMode() {
+        guard linkMode || pressedLink != nil else { return }
+        linkMode = false
+        pressedLink = nil
+        screenLinks = []
+        linkStatCache.removeAll()
+        setHover(nil)
+        needsDisplay = true
+    }
+
+    private func link(at p: NSPoint) -> ScreenLink? {
+        guard linkMode, let c = cellIfInside(p) else { return nil }
+        return screenLinks.first { $0.contains(x: c.x, y: c.y) }
+    }
+
+    /// Rescans the screen for links (on entering link mode and on every update while in it).
+    private func refreshLinks() {
+        guard let buf = buffer, buf.hasContent else { screenLinks = []; return }
+        let rows = (0..<buf.rows).map { buf.cells($0) }
+        let hyper = (0..<buf.rows).map { buf.cellLinks($0) }
+        screenLinks = LinkScanner.scan(rows: rows, hyperlinks: hyper, cols: buf.cols, cwd: model.pane(paneID)?.cwd,
+                                       home: NSHomeDirectory()) { [weak self] path in
+            if let hit = self?.linkStatCache[path] { return hit }
+            let e = LinkDetector.fileExists(path)
+            self?.linkStatCache[path] = e
+            return e
+        }
+        if let h = hoverLink, !screenLinks.contains(h) { setHover(nil) }
+        if let pl = pressedLink, !screenLinks.contains(pl) { pressedLink = nil }
+        if let p = lastMouse { setHover(link(at: p)) }
+        needsDisplay = true
+    }
+
+    private func setHover(_ l: ScreenLink?) {
+        if l == nil { NSCursor.arrow.set() } else { NSCursor.pointingHand.set() }
+        guard l != hoverLink || (l != nil && hoverCard.isHidden) else { return }
+        hoverLink = l
+        guard let l, let first = l.segments.first else { hoverCard.isHidden = true; return }
+        // The card sits on the row above the link, or below it on the top row, like Rex's.
+        let ch = fonts.cellHeight, cw = fonts.cellWidth
+        let row = first.y > 0 ? first.y - 1 : (l.segments.last?.y ?? first.y) + 1
+        hoverCard.show(l.label(home: NSHomeDirectory()), font: fonts.regular,
+                       at: NSPoint(x: inset.left + CGFloat(first.x) * cw, y: inset.top + CGFloat(row) * ch),
+                       height: ch, within: bounds.insetBy(dx: inset.left, dy: 0))
+    }
+
+    /// Underlines every link on row `y`; the pressed link is drawn inverted, as in Rex.
+    private func drawLinks(row y: Int, buf: TerminalBuffer, ctx: CGContext, top: CGFloat, baseline: CGFloat) {
+        let cw = fonts.cellWidth, ch = fonts.cellHeight
+        for l in screenLinks {
+            for s in l.segments where s.y == y {
+                let x0 = inset.left + CGFloat(s.x) * cw
+                let st = model.style(buf.cell(s.x, y)?.1 ?? 0)
+                let fg = st.fg ?? buf.fg
+                if l == pressedLink {
+                    ctx.setFillColor(fg)
+                    ctx.fill(CGRect(x: x0, y: top, width: CGFloat(s.w) * cw, height: ch))
+                    var x = s.x
+                    while x < s.x + s.w {
+                        guard let (g, si, w) = buf.cell(x, y) else { break }
+                        if g != " " {
+                            let line = makeLine(g, style: model.style(si), color: st.bg ?? buf.bg, kern: 0)
+                            drawLine(line, ctx: ctx, x: inset.left + CGFloat(x) * cw, baseline: baseline)
+                        }
+                        x += max(1, w)
+                    }
+                } else {
+                    ctx.setFillColor(fg)
+                    ctx.fill(CGRect(x: x0, y: baseline + 2, width: CGFloat(s.w) * cw, height: 1))
+                }
+            }
+        }
     }
 
     // MARK: Insert Path

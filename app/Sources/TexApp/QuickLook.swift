@@ -36,30 +36,42 @@ enum LinkDetector {
     /// URLs and path-like tokens, in screen order, without duplicates.
     static func links(in lines: [String]) -> [DetectedLink] {
         var out: [DetectedLink] = []
-        func add(_ l: DetectedLink) { if !out.contains(l) { out.append(l) } }
         for line in lines {
-            let ns = line as NSString
-            var found: [(Int, DetectedLink)] = []
-            var urlRanges: [NSRange] = []
-            for m in urlRegex.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
-                let u = trimURL(ns.substring(with: m.range))
-                if !u.isEmpty { found.append((m.range.location, DetectedLink(text: u, kind: .url))) }
-                urlRanges.append(m.range)
-            }
-            // Path tokens outside the URLs (so a URL's path isn't found again as a file path).
-            var start = 0
-            for i in 0...ns.length {
-                let isSep = i == ns.length || urlRanges.contains { NSLocationInRange(i, $0) }
-                    || separators.contains(UnicodeScalar(ns.character(at: i)) ?? " ")
-                guard isSep else { continue }
-                if i > start, let t = pathToken(ns.substring(with: NSRange(location: start, length: i - start))) {
-                    found.append((start, DetectedLink(text: t, kind: .path)))
-                }
-                start = i + 1
-            }
-            for (_, l) in found.sorted(by: { $0.0 < $1.0 }) { add(l) }
+            for (_, l) in matches(in: line) where !out.contains(l) { out.append(l) }
         }
         return out
+    }
+
+    /// URLs and path-like tokens of one line with their UTF-16 ranges, left to right. A
+    /// path's range covers only the token itself (no `--opt=` prefix, `:line` or punctuation).
+    static func matches(in line: String) -> [(range: NSRange, link: DetectedLink)] {
+        let ns = line as NSString
+        var found: [(range: NSRange, link: DetectedLink)] = []
+        var urlRanges: [NSRange] = []
+        for m in urlRegex.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
+            let u = trimURL(ns.substring(with: m.range))
+            if !u.isEmpty {
+                found.append((NSRange(location: m.range.location, length: (u as NSString).length), DetectedLink(text: u, kind: .url)))
+            }
+            urlRanges.append(m.range)
+        }
+        // Path tokens outside the URLs (so a URL's path isn't found again as a file path).
+        var start = 0
+        for i in 0...ns.length {
+            let isSep = i == ns.length || urlRanges.contains { NSLocationInRange(i, $0) }
+                || separators.contains(UnicodeScalar(ns.character(at: i)) ?? " ")
+            guard isSep else { continue }
+            if i > start {
+                let raw = ns.substring(with: NSRange(location: start, length: i - start))
+                if let t = pathToken(raw) {
+                    let off = (raw as NSString).range(of: t).location
+                    found.append((NSRange(location: start + (off == NSNotFound ? 0 : off), length: (t as NSString).length),
+                                  DetectedLink(text: t, kind: .path)))
+                }
+            }
+            start = i + 1
+        }
+        return found.sorted { $0.range.location < $1.range.location }
     }
 
     /// Strips trailing punctuation and unbalanced closing brackets from a URL.

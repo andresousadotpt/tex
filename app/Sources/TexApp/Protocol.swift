@@ -215,12 +215,15 @@ struct ScreenRun: Decodable {
     var t: String
     var s: Int
     var w: Int
-    enum CodingKeys: String, CodingKey { case t, s, w }
+    /// OSC 8 hyperlink target of every cell in the run.
+    var l: String?
+    enum CodingKeys: String, CodingKey { case t, s, w, l }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         t = (try? c.decodeIfPresent(String.self, forKey: .t)) ?? ""
         s = (try? c.decodeIfPresent(Int.self, forKey: .s)) ?? 0
         w = max(1, (try? c.decodeIfPresent(Int.self, forKey: .w)) ?? 1)
+        l = (try? c.decodeIfPresent(String.self, forKey: .l)).flatMap { $0?.isEmpty == false ? $0 : nil }
     }
 }
 

@@ -134,3 +134,46 @@ func TestReaderResolvesStyles(t *testing.T) {
 		t.Fatalf("partial update lines: %+v (all=%v)", snap.Lines, snap.AllRows)
 	}
 }
+
+func TestBuildRunsSplitsOnHyperlink(t *testing.T) {
+	row := cells("see docs!", Style{})
+	for i := 4; i < 8; i++ {
+		row[i].Link = "https://example.com/a"
+	}
+	got := BuildRuns(row)
+	want := []StyledRun{
+		{Text: "see ", Count: 4, Width: 1},
+		{Text: "docs", Count: 4, Width: 1, Link: "https://example.com/a"},
+		{Text: "!", Count: 1, Width: 1},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestReaderReadsHyperlinks(t *testing.T) {
+	term, err := ghostty.NewTerminal(ghostty.WithSize(20, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	rd, err := NewReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Close()
+	term.VTWrite([]byte("世 \x1b]8;id=1;file:///tmp/x\x1b\\x\x1b]8;;\x1b\\ y"))
+	snap, err := rd.Read(term, true, DefaultTheme())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var link StyledRun
+	for _, r := range snap.Lines[0].Runs {
+		if r.Link != "" {
+			link = r
+		}
+	}
+	if link.Text != "x" || link.Link != "file:///tmp/x" {
+		t.Fatalf("runs %+v", snap.Lines[0].Runs)
+	}
+}

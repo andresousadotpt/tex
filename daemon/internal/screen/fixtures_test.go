@@ -201,7 +201,7 @@ func screenFixtures(t *testing.T) (*proto.Screen, *proto.Screen) {
 	}
 	full := tab.Encode(snap.Frame("p_91c2", sb, true))
 
-	term.VTWrite([]byte("\x1b[1mmake\x1b[0m 🙂"))
+	term.VTWrite([]byte("\x1b[1mmake\x1b[0m 🙂 \x1b]8;;https://example.com/a\x1b\\docs\x1b]8;;\x1b\\")) // OSC 8 hyperlink
 	snap, err = rd.Read(term, false, theme)
 	if err != nil {
 		t.Fatal(err)

@@ -8,6 +8,8 @@ struct CellRun {
     var width: Int
     var isASCII: Bool
     var isBlank: Bool
+    /// OSC 8 hyperlink target.
+    var link: String? = nil
     var cells: Int { graphemes.count * width }
 }
 
@@ -59,7 +61,8 @@ final class TerminalBuffer {
                 return CellRun(graphemes: g, text: r.t, style: r.s, width: r.w,
                                isASCII: r.t.utf8.allSatisfy { $0 < 0x80 },
                                isBlank: r.t.allSatisfy { $0 == " " } && styles[r.s]?.bg == nil
-                                   && (styles[r.s]?.underline ?? 0) == 0 && !(styles[r.s]?.strike ?? false))
+                                   && (styles[r.s]?.underline ?? 0) == 0 && !(styles[r.s]?.strike ?? false),
+                               link: r.l)
             }
             dirty.insert(l.y)
         }
@@ -110,6 +113,14 @@ final class TerminalBuffer {
                 if run.width > 1 { out.append(contentsOf: repeatElement("", count: run.width - 1)) }
             }
         }
+        return out
+    }
+
+    /// The OSC 8 hyperlink of each cell of viewport row `y`, lined up with `cells(y)`.
+    func cellLinks(_ y: Int) -> [String?] {
+        guard y >= 0, y < lines.count else { return [] }
+        var out: [String?] = []
+        for run in lines[y] { out.append(contentsOf: repeatElement(run.link, count: run.cells)) }
         return out
     }
 

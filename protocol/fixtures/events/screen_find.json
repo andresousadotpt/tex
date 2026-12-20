@@ -10,7 +10,7 @@
     "cursor": "#FF7A1F"
   },
   "cursor": {
-    "x": 9,
+    "x": 14,
     "y": 3,
     "visible": true,
     "style": "block",
@@ -49,6 +49,17 @@
           "t": "🙂",
           "s": 0,
           "w": 2
+        },
+        {
+          "t": " ",
+          "s": 0,
+          "w": 1
+        },
+        {
+          "t": "docs",
+          "s": 0,
+          "w": 1,
+          "l": "https://example.com/a"
         }
       ]
     }

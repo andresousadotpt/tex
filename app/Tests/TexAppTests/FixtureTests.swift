@@ -73,6 +73,10 @@ final class FixtureTests: XCTestCase {
         XCTAssertNotNil(dirty)
         XCTAssertTrue(dirty!.contains(3))
         XCTAssertTrue(buf.rowText(0).hasPrefix("~/tex"), "untouched rows survive a partial update")
+        // The OSC 8 hyperlink on "docs" (`l` on its run) lands on its four cells.
+        XCTAssertEqual(buf.rowText(3), "$ make 🙂 docs")
+        XCTAssertEqual(buf.cellLinks(3).compactMap { $0 }, Array(repeating: "https://example.com/a", count: 4))
+        XCTAssertNil(buf.cellLinks(3)[0])
     }
 
     func testFindStateAppliesToBuffer() throws {

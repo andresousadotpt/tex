@@ -155,6 +155,9 @@ Sent for each attached pane: a full snapshot right after `attach`, `resize` and
 - `runs` are left-to-right; a run is text in one style where every grapheme has the same
   cell width `w` (1 or 2). Draw grapheme *i* of a run at column `x0 + i*w`, where `x0` is
   the column where the run starts (sum of the previous runs' `graphemeCount*w`).
+- `l` (optional) on a run is the OSC 8 hyperlink target (URI, as the program wrote it) of
+  every cell in the run. Runs split where the target changes. URIs longer than 2048 bytes
+  are left out. Clients decide whether and how to open them; the daemon never does.
 - `styles` holds only the ids used in this message; ids are stable for a connection, so
   clients can cache them. Style fields (all optional): `fg`, `bg` (`"#RRGGBB"`, palette
   already resolved by the daemon), `b` bold, `d` dim, `i` italic, `u` underline
@@ -219,7 +222,7 @@ FindPaneMatch = {"pane_id":"p_91c2","session_id":"s_7f3a","total":3,
 - `input`, `key` and `paste` snap the viewport back to the bottom.
 - Errors for requests that have no reply (`input`, `key`, `paste`, `scroll` on an unknown
   pane) arrive as `{"type":"error","message":…}` without `re`.
-- Not in v1: mouse input other than the wheel (`scroll` with `wheel`), Kitty graphics, OSC 52 clipboard, hyperlinks. The pixel size
+- Not in v1: mouse input other than the wheel (`scroll` with `wheel`), Kitty graphics, OSC 52 clipboard. The pixel size
   reported to programs is fixed at 8×16 per cell (proposal: optional `cell_w`/`cell_h` on
   `attach`/`resize`).
 

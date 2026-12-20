@@ -192,7 +192,7 @@ func (r *Reader) Read(term *ghostty.Terminal, full bool, theme Theme) (*Snapshot
 			return nil, err
 		}
 		if all || dirty {
-			cells, err := r.readRow(s.Fg, s.Bg)
+			cells, err := r.readRow(term, y, s.Fg, s.Bg)
 			if err != nil {
 				return nil, err
 			}
@@ -219,13 +219,18 @@ func cursorStyleName(s ghostty.CursorStyle) string {
 	}
 }
 
-func (r *Reader) readRow(defFg, defBg RGB) ([]Cell, error) {
+// maxLinkLen caps the OSC 8 URIs sent to clients; longer ones are dropped.
+const maxLinkLen = 2048
+
+func (r *Reader) readRow(term *ghostty.Terminal, y int, defFg, defBg RGB) ([]Cell, error) {
 	if err := r.rows.Cells(r.cells); err != nil {
 		return nil, err
 	}
 	var out []Cell
 	var st ghostty.RenderCellStyle
+	x := -1
 	for r.cells.Next() {
+		x++
 		raw, err := r.cells.Raw()
 		if err != nil {
 			return nil, err
@@ -261,9 +266,26 @@ func (r *Reader) readRow(defFg, defBg RGB) ([]Cell, error) {
 				cell.Text = ""
 			}
 		}
+		if has, err := raw.HasHyperlink(); err == nil && has {
+			cell.Link = hyperlinkAt(term, x, y)
+		}
 		out = append(out, cell)
 	}
 	return out, nil
+}
+
+// hyperlinkAt returns the OSC 8 URI of viewport cell (x, y), or "" if it has
+// none or the URI is too long to send.
+func hyperlinkAt(term *ghostty.Terminal, x, y int) string {
+	ref, err := term.GridRef(ghostty.Point{Tag: ghostty.PointTagViewport, X: uint16(x), Y: uint32(y)})
+	if err != nil {
+		return ""
+	}
+	uri, err := ref.HyperlinkURI()
+	if err != nil || len(uri) > maxLinkLen {
+		return ""
+	}
+	return uri
 }
 
 // resolveStyle builds a Style with inverse already applied to fg/bg.

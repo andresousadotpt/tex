@@ -1184,6 +1184,8 @@ private struct TerminalPage: View {
                     Toggle("", isOn: $copyOnSelection).toggleStyle(TexToggleStyle())
                 }
             }
+            SectionTitle("Links").padding(.top, 6)
+            LinksGroup()
             SectionTitle("New sessions").padding(.top, 6)
             NewSessionsGroup()
         }
@@ -1203,6 +1205,30 @@ private struct TerminalPage: View {
             Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.texRow)
                 .frame(width: 23, height: 22).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+/// Terminal › Links: Rex's "Links that open apps" and the schemes trusted with Always Open.
+private struct LinksGroup: View {
+    @State private var policy = LinkOpener.policy()
+    @State private var trusted = LinkOpener.trustedSchemes()
+
+    var body: some View {
+        SettingsGroup {
+            SettingsRow(title: "Links that open apps",
+                        subtitle: "Web, mail and file links open directly. Ask before, always, or never open links such as ssh:// and files that run a program.") {
+                MenuPicker(options: LinkOpener.Policy.allCases, label: \.label, selection: $policy, width: 150)
+            }
+            if !trusted.isEmpty {
+                SettingsRow(title: "Always open",
+                            subtitle: trusted.map { "\($0):" }.joined(separator: " · ")) {
+                    Button("Forget") { LinkOpener.setTrustedSchemes([]); trusted = [] }
+                }
+            }
+        }
+        Footnote("Hold ⌘ to underline links and file paths, and ⌘-click one to open it.")
+            .onChange(of: policy) { LinkOpener.setPolicy(policy) }
+            .onAppear { trusted = LinkOpener.trustedSchemes() }
     }
 }
 

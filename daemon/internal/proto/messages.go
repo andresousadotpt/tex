@@ -299,6 +299,8 @@ type Run struct {
 	T string `json:"t"`
 	S int    `json:"s"`
 	W int    `json:"w"`
+	// L is the OSC 8 hyperlink target of every cell in the run, if any.
+	L string `json:"l,omitempty"`
 }
 
 // Decode parses a payload into v.

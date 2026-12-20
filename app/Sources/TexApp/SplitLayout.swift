@@ -327,29 +327,43 @@ final class PaneHeaderView: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// Fonts are made once and the constant `>_` glyph is measured once. Rebuilding and
+    /// re-measuring them on every redraw (this view redraws on each title/cwd change) hit a
+    /// rare CoreText abort in `-[NSAttributedString size]` ("attempt to insert nil object",
+    /// inside `TAttributes::ApplyFont`), always on the glyph's measurement.
+    private enum Style {
+        static let glyphFont = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .medium)
+        static let nameFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        static let detailFont = NSFont.systemFont(ofSize: 12)
+        static let glyphSize = NSAttributedString(string: ">_", attributes: [.font: glyphFont]).size()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let pane else { return }
         let parts = pane.titleParts
         let x0: CGFloat = 15 + leadingInset
+        let cy: CGFloat = 17
         let glyph = NSAttributedString(string: ">_", attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .medium), .foregroundColor: Theme.textMuted])
+            .font: Style.glyphFont, .foregroundColor: Theme.textMuted])
+        let glyphSize = Style.glyphSize
+        glyph.draw(at: NSPoint(x: x0, y: cy - glyphSize.height / 2))
+
         let name = NSAttributedString(string: pane.name ?? parts.name, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: Theme.textPrimary])
+            .font: Style.nameFont, .foregroundColor: Theme.textPrimary])
+        let nameSize = name.size()
+        let nx = x0 + glyphSize.width + 8
+        name.draw(at: NSPoint(x: nx, y: cy - nameSize.height / 2))
+
+        let dx = nx + nameSize.width + 6
+        let maxW = bounds.width - dx - 100
+        guard maxW > 20 else { return }
         var detail = parts.detail.isEmpty ? Fmt.tildePath(pane.cwd) : parts.detail
         if !pane.isRunning { detail += detail.isEmpty ? "" : "  ·  "; detail += "exited \(pane.exitCode ?? 0)" }
         let det = NSAttributedString(string: detail, attributes: [
-            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: Theme.textMuted,
-        ])
-        let cy: CGFloat = 17
-        glyph.draw(at: NSPoint(x: x0, y: cy - glyph.size().height / 2))
-        let nx = x0 + glyph.size().width + 8
-        name.draw(at: NSPoint(x: nx, y: cy - name.size().height / 2))
-        let dx = nx + name.size().width + 6
-        let maxW = bounds.width - dx - 100
-        if maxW > 20 {
-            det.draw(with: NSRect(x: dx, y: cy - det.size().height / 2, width: maxW, height: det.size().height),
-                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        }
+            .font: Style.detailFont, .foregroundColor: Theme.textMuted])
+        let detH = det.size().height
+        det.draw(with: NSRect(x: dx, y: cy - detH / 2, width: maxW, height: detH),
+                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
 

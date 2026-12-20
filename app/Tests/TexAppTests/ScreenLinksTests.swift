@@ -34,6 +34,31 @@ final class ScreenLinksTests: XCTestCase {
         XCTAssertEqual(links[0].segments, [LinkSegment(y: 0, x: 3, w: 6), LinkSegment(y: 1, x: 0, w: 7)])
     }
 
+    /// TUIs (Codex, …) break long URLs with a newline and an indent, so the terminal
+    /// doesn't see a soft wrap.
+    func testHardWrappedURLContinuesOnIndentedRows() {
+        let cols = 24
+        let rows = [row("  https://a.b/x?q=1&r=2 ", cols: cols),
+                    row("  3&s=%2F&t=4567890     ", cols: cols),
+                    row("  ab.", cols: cols),
+                    row("next", cols: cols)]
+        let links = LinkScanner.scan(rows: rows, hyperlinks: rows.map { $0.map { _ in nil } }, cols: cols,
+                                     cwd: nil, home: home, exists: fs([:]))
+        XCTAssertEqual(links.map(\.target), [.url(URL(string: "https://a.b/x?q=1&r=23&s=%2F&t=4567890ab")!)])
+        XCTAssertEqual(links[0].segments, [LinkSegment(y: 0, x: 2, w: 21), LinkSegment(y: 1, x: 2, w: 17),
+                                           LinkSegment(y: 2, x: 2, w: 2)], "trailing period left out")
+    }
+
+    func testURLDoesNotSwallowTheNextLine() {
+        let cols = 24
+        let rows = [row("see https://a.b/c", cols: cols), row("  next words", cols: cols),
+                    row("go https://a.b/xxxxxxxx", cols: cols), row("and more", cols: cols)]
+        let links = LinkScanner.scan(rows: rows, hyperlinks: rows.map { $0.map { _ in nil } }, cols: cols,
+                                     cwd: nil, home: home, exists: fs([:]))
+        XCTAssertEqual(links.map(\.target), [.url(URL(string: "https://a.b/c")!), .url(URL(string: "https://a.b/xxxxxxxx")!)],
+                       "the next row is plain text, not more URL")
+    }
+
     func testWideCharactersMapToCells() {
         let rows = [["世", "", " ", "/", "t", "m", "p"]]
         let links = LinkScanner.scan(rows: rows, hyperlinks: [[]], cols: 20, cwd: nil, home: home, exists: fs(["/tmp": true]))

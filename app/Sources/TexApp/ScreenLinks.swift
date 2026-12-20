@@ -48,12 +48,21 @@ enum LinkScanner {
         var taken = Set<Int>() // y * (cols + 1) + x of cells inside OSC 8 links
         for l in out { for s in l.segments { for x in s.x..<(s.x + s.w) { taken.insert(s.y * (cols + 1) + x) } } }
 
-        for line in logicalLines(rows, cols: cols) {
+        let lines = logicalLines(rows, cols: cols)
+        for (i, line) in lines.enumerated() {
             for (range, found) in LinkDetector.matches(in: line.text) {
-                let segs = line.segments(for: range)
+                var segs = line.segments(for: range)
                 guard !segs.isEmpty else { continue }
                 if segs.contains(where: { s in (s.x..<(s.x + s.w)).contains { taken.contains(s.y * (cols + 1) + $0) } }) { continue }
-                guard let target = resolve(found, cwd: cwd, home: home, exists: exists) else { continue }
+                var link = found
+                if found.kind == .url, NSMaxRange(range) == line.contentEnd,
+                   let more = hardWrapContinuation(found.text, lines: lines, after: i, startX: segs[0].x, cols: cols) {
+                    link.text = more.text
+                    segs += more.segments
+                    // The continuation rows are scanned next; keep their URL pieces from being found again.
+                    for s in more.segments { for x in s.x..<(s.x + s.w) { taken.insert(s.y * (cols + 1) + x) } }
+                }
+                guard let target = resolve(link, cwd: cwd, home: home, exists: exists) else { continue }
                 out.append(ScreenLink(target: target, segments: segs))
             }
         }
@@ -140,6 +149,54 @@ enum LinkScanner {
         return out
     }
 
+    // MARK: hard-wrapped URLs
+
+    /// How close to the right edge a row's text must reach for a URL at its end to count
+    /// as broken by the program (TUIs wrap a little short of the edge).
+    static let hardWrapMargin = 8
+    private static let urlChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "<>\"'`")).inverted
+    private static let urlPunctuation = CharacterSet(charactersIn: "/?&=%#.:+-_~")
+
+    /// A URL the program itself broke across rows (a newline and an indent, as Codex and
+    /// other TUIs print long links), which the terminal doesn't mark as wrapped. `url` ends
+    /// line `i`'s text. It continues while the row's text reaches within `hardWrapMargin`
+    /// cells of the edge and the next row starts, indented no further than the URL, with
+    /// URL characters that look like part of one (or are all that row holds). Returns the
+    /// whole URL and the extra cells, or nil when it doesn't continue.
+    static func hardWrapContinuation(_ url: String, lines: [LogicalLine], after i: Int, startX: Int,
+                                     cols: Int) -> (text: String, segments: [LinkSegment])? {
+        var text = url
+        var pieces: [(line: LogicalLine, range: NSRange)] = []
+        var j = i
+        while j + 1 < lines.count {
+            let cur = lines[j], next = lines[j + 1]
+            guard let e = cur.lastContent, cur.glyphs[e].x + cur.glyphs[e].w >= cols - hardWrapMargin,
+                  let rowStart = next.glyphs.first, rowStart.y == cur.glyphs.last.map({ $0.y + 1 }),
+                  let f = next.firstContent, next.glyphs[f].x <= startX
+            else { break }
+            let first = next.glyphs[f]
+            let ns = next.text as NSString
+            var stop = first.u16
+            while stop < ns.length, let c = UnicodeScalar(ns.character(at: stop)), urlChars.contains(c) { stop += 1 }
+            let piece = NSRange(location: first.u16, length: stop - first.u16)
+            guard piece.length > 0 else { break }
+            let token = ns.substring(with: piece)
+            let wholeRow = stop == next.contentEnd
+            guard wholeRow || token.unicodeScalars.contains(where: { urlPunctuation.contains($0) }) else { break }
+            text += token
+            pieces.append((next, piece))
+            guard wholeRow else { break }
+            j += 1
+        }
+        guard var last = pieces.popLast() else { return nil }
+        // Sentence punctuation after the URL, as on one row.
+        let trimmed = LinkDetector.trimURL(text)
+        last.range.length -= (text as NSString).length - (trimmed as NSString).length
+        if last.range.length > 0 { pieces.append(last) }
+        guard !pieces.isEmpty else { return nil }
+        return (trimmed, pieces.flatMap { $0.line.segments(for: $0.range) })
+    }
+
     // MARK: text → cells
 
     /// Soft-wrapped rows joined into one string, with where each grapheme sits on screen.
@@ -147,6 +204,23 @@ enum LinkScanner {
         var text = ""
         /// UTF-16 offset in `text`, row, column and width of each grapheme.
         var glyphs: [(u16: Int, y: Int, x: Int, w: Int)] = []
+
+        /// The text of grapheme `i`.
+        func text(at i: Int) -> String {
+            let ns = text as NSString
+            let end = i + 1 < glyphs.count ? glyphs[i + 1].u16 : ns.length
+            return ns.substring(with: NSRange(location: glyphs[i].u16, length: end - glyphs[i].u16))
+        }
+
+        /// Index of the first / last grapheme that isn't a space.
+        var firstContent: Int? { glyphs.indices.first { text(at: $0) != " " } }
+        var lastContent: Int? { glyphs.indices.last { text(at: $0) != " " } }
+
+        /// UTF-16 offset just past the last grapheme that isn't a space.
+        var contentEnd: Int {
+            guard let i = lastContent else { return 0 }
+            return glyphs[i].u16 + (text(at: i) as NSString).length
+        }
 
         func segments(for r: NSRange) -> [LinkSegment] {
             var segs: [LinkSegment] = []

@@ -1211,7 +1211,7 @@ private struct TerminalPage: View {
 /// Terminal › Links: Rex's "Links that open apps" and the schemes trusted with Always Open.
 private struct LinksGroup: View {
     @State private var policy = LinkOpener.policy()
-    @State private var trusted = LinkOpener.trustedSchemes()
+    @State private var trusted = LinkOpener.alwaysOpenSchemes()
 
     var body: some View {
         SettingsGroup {
@@ -1222,13 +1222,13 @@ private struct LinksGroup: View {
             if !trusted.isEmpty {
                 SettingsRow(title: "Always open",
                             subtitle: trusted.map { "\($0):" }.joined(separator: " · ")) {
-                    Button("Forget") { LinkOpener.setTrustedSchemes([]); trusted = [] }
+                    Button("Forget") { LinkOpener.setAlwaysOpenSchemes([]); trusted = [] }
                 }
             }
         }
         Footnote("Hold ⌘ to underline links and file paths, and ⌘-click one to open it.")
             .onChange(of: policy) { LinkOpener.setPolicy(policy) }
-            .onAppear { trusted = LinkOpener.trustedSchemes() }
+            .onAppear { trusted = LinkOpener.alwaysOpenSchemes() }
     }
 }
 

@@ -19,6 +19,18 @@ final class ScreenLinksTests: XCTestCase {
         XCTAssertEqual(links[2].segments, [LinkSegment(y: 1, x: 11, w: 8)])
     }
 
+    /// An agent in a worktree prints paths relative to it while the pane stays in the main checkout.
+    func testRelativePathsFallBackToOtherWorktrees() {
+        let cols = 60
+        let rows = [row("[image] target/a.png (1KB)", cols: cols), row("docs/b.md x.md ../y.md /e/f", cols: cols)]
+        let links = LinkScanner.scan(rows: rows, hyperlinks: [[], []], cols: cols, cwd: "/w", worktrees: ["/r/t1", "/r/t2"], home: home,
+                                     exists: fs(["/r/t1/docs/b.md": false, "/w/docs/b.md": false, "/r/t2/target/a.png": false,
+                                                 "/r/t1/x.md": false, "/r/y.md": false, "/r/t1/e/f": false]))
+        XCTAssertEqual(links.map(\.target), [.file("/r/t2/target/a.png"), .file("/w/docs/b.md")],
+                       "the pane's folder wins; bare names, ../ and absolute paths don't fall back")
+        XCTAssertEqual(links[0].segments, [LinkSegment(y: 0, x: 8, w: 12)])
+    }
+
     func testBareFolderNamesAreNotLinks() {
         let rows = [row("on main", cols: 20)]
         let links = LinkScanner.scan(rows: rows, hyperlinks: [[nil]], cols: 20, cwd: "/w", home: home,

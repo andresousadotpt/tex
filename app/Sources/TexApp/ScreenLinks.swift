@@ -42,7 +42,8 @@ enum LinkScanner {
     /// "" marks a wide grapheme's second cell); `hyperlinks` the OSC 8 target of each cell.
     /// OSC 8 links win over text found under them. Paths count only if `exists` says so,
     /// and bare names (no `/`) only as regular files, so ordinary words aren't links.
-    static func scan(rows: [[String]], hyperlinks: [[String?]], cols: Int, cwd: String?, home: String,
+    /// Relative paths missing from `cwd` are looked up in `worktrees` (`LinkDetector.locate`).
+    static func scan(rows: [[String]], hyperlinks: [[String?]], cols: Int, cwd: String?, worktrees: [String] = [], home: String,
                      exists: (String) -> (exists: Bool, isDir: Bool)) -> [ScreenLink] {
         var out = hyperlinkSpans(hyperlinks, cols: cols)
         var taken = Set<Int>() // y * (cols + 1) + x of cells inside OSC 8 links
@@ -62,7 +63,7 @@ enum LinkScanner {
                     // The continuation rows are scanned next; keep their URL pieces from being found again.
                     for s in more.segments { for x in s.x..<(s.x + s.w) { taken.insert(s.y * (cols + 1) + x) } }
                 }
-                guard let target = resolve(link, cwd: cwd, home: home, exists: exists) else { continue }
+                guard let target = resolve(link, cwd: cwd, worktrees: worktrees, home: home, exists: exists) else { continue }
                 out.append(ScreenLink(target: target, segments: segs))
             }
         }
@@ -72,7 +73,7 @@ enum LinkScanner {
         }
     }
 
-    static func resolve(_ l: DetectedLink, cwd: String?, home: String,
+    static func resolve(_ l: DetectedLink, cwd: String?, worktrees: [String], home: String,
                         exists: (String) -> (exists: Bool, isDir: Bool)) -> ScreenLink.Target? {
         switch l.kind {
         case .url:
@@ -83,10 +84,7 @@ enum LinkScanner {
             }
             return .url(u)
         case .path:
-            guard let p = LinkDetector.resolve(l.text, cwd: cwd, home: home) else { return nil }
-            let e = exists(p)
-            guard e.exists, l.text.contains("/") || !e.isDir else { return nil }
-            return .file(p)
+            return LinkDetector.locate(l.text, cwd: cwd, worktrees: worktrees, home: home, exists: exists).map { .file($0.path) }
         }
     }
 

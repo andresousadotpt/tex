@@ -121,26 +121,45 @@ enum LinkDetector {
         return p.isEmpty ? nil : p
     }
 
-    /// File URLs to preview: existing paths and `file://` URLs. Bare names (no `/`) count
-    /// only as regular files, so ordinary words matching a folder aren't picked up.
+    /// The existing file or folder a path token refers to: in `cwd`, or else, for relative
+    /// paths with a folder in them, in the first of `worktrees` (see `GitWorktrees`) that has
+    /// it. Bare names (no `/`) count only as regular files in `cwd`, so ordinary words
+    /// aren't picked up.
+    static func locate(_ token: String, cwd: String?, worktrees: [String], home: String,
+                       exists: (String) -> (exists: Bool, isDir: Bool)) -> (path: String, isDir: Bool)? {
+        let hasFolder = token.contains("/")
+        if let p = resolve(token, cwd: cwd, home: home) {
+            let e = exists(p)
+            if e.exists { return hasFolder || !e.isDir ? (p, e.isDir) : nil }
+        }
+        guard hasFolder, !["/", "~/", "../"].contains(where: { token.hasPrefix($0) }) else { return nil }
+        for w in worktrees {
+            guard let p = resolve(token, cwd: w, home: home) else { continue }
+            let e = exists(p)
+            if e.exists { return (p, e.isDir) }
+        }
+        return nil
+    }
+
+    /// File URLs to preview: existing paths and `file://` URLs (paths as in `locate`).
     /// Web URLs are left out: QLPreviewPanel only previews local files.
-    static func previewURLs(lines: [String], cwd: String?, home: String,
+    static func previewURLs(lines: [String], cwd: String?, worktrees: [String] = [], home: String,
                             exists: (String) -> (exists: Bool, isDir: Bool)) -> [URL] {
         var out: [URL] = []
         for l in links(in: lines) {
-            let path: String?
+            let hit: (path: String, isDir: Bool)
             switch l.kind {
             case .url:
                 guard l.text.lowercased().hasPrefix("file://"), let u = URL(string: l.text), !u.path.isEmpty else { continue }
-                path = u.standardizedFileURL.path
+                let path = u.standardizedFileURL.path
+                let e = exists(path)
+                guard e.exists else { continue }
+                hit = (path, e.isDir)
             case .path:
-                path = resolve(l.text, cwd: cwd, home: home)
+                guard let f = locate(l.text, cwd: cwd, worktrees: worktrees, home: home, exists: exists) else { continue }
+                hit = f
             }
-            guard let path else { continue }
-            let e = exists(path)
-            guard e.exists else { continue }
-            if l.kind == .path, !l.text.contains("/"), e.isDir { continue }
-            let u = URL(fileURLWithPath: path, isDirectory: e.isDir)
+            let u = URL(fileURLWithPath: hit.path, isDirectory: hit.isDir)
             if !out.contains(u) { out.append(u) }
         }
         return out

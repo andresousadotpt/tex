@@ -90,6 +90,8 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
     /// The link a ⌘-click went down on; it opens if the button comes up on it too.
     private var pressedLink: ScreenLink?
     private var linkStatCache: [String: (exists: Bool, isDir: Bool)] = [:]
+    /// Other worktrees of the pane's repository, read once per link mode and folder.
+    private var linkWorktrees: (cwd: String?, folders: [String])?
     private let hoverCard = LinkHoverCard()
     /// Shows the hover card once the pointer has rested on a link for `hoverCardDelay`.
     private var hoverCardTimer: Timer?
@@ -1093,7 +1095,8 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         }
         guard let buf = buffer, buf.hasContent else { NSSound.beep(); return }
         let lines = LinkDetector.joinWrapped((0..<buf.rows).map { buf.cells($0) }, cols: buf.cols)
-        let urls = LinkDetector.previewURLs(lines: lines, cwd: model.pane(paneID)?.cwd, home: NSHomeDirectory(),
+        let cwd = model.pane(paneID)?.cwd, home = NSHomeDirectory()
+        let urls = LinkDetector.previewURLs(lines: lines, cwd: cwd, worktrees: GitWorktrees.counterparts(of: cwd, home: home), home: home,
                                             exists: LinkDetector.fileExists)
         guard !urls.isEmpty, let panel = QLPreviewPanel.shared() else { NSSound.beep(); return }
         quickLookItems = QuickLookItems(urls)
@@ -1171,6 +1174,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         if !linkMode {
             linkMode = true
             linkStatCache.removeAll()
+            linkWorktrees = nil
             refreshLinks()
             needsDisplay = true
         }
@@ -1183,6 +1187,7 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         pressedLink = nil
         screenLinks = []
         linkStatCache.removeAll()
+        linkWorktrees = nil
         setHover(nil)
         needsDisplay = true
     }
@@ -1197,8 +1202,12 @@ final class TerminalView: NSView, NSTextInputClient, ScreenConsumer, NSMenuItemV
         guard let buf = buffer, buf.hasContent else { screenLinks = []; return }
         let rows = (0..<buf.rows).map { buf.cells($0) }
         let hyper = (0..<buf.rows).map { buf.cellLinks($0) }
-        screenLinks = LinkScanner.scan(rows: rows, hyperlinks: hyper, cols: buf.cols, cwd: model.pane(paneID)?.cwd,
-                                       home: NSHomeDirectory()) { [weak self] path in
+        let cwd = model.pane(paneID)?.cwd, home = NSHomeDirectory()
+        if linkWorktrees == nil || linkWorktrees?.cwd != cwd {
+            linkWorktrees = (cwd, GitWorktrees.counterparts(of: cwd, home: home))
+        }
+        screenLinks = LinkScanner.scan(rows: rows, hyperlinks: hyper, cols: buf.cols, cwd: cwd,
+                                       worktrees: linkWorktrees?.folders ?? [], home: home) { [weak self] path in
             if let hit = self?.linkStatCache[path] { return hit }
             let e = LinkDetector.fileExists(path)
             self?.linkStatCache[path] = e

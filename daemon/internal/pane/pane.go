@@ -727,6 +727,11 @@ func (p *Pane) encodeLocked(key ghostty.Key, mods ghostty.Mods, text string, act
 		text = ""
 	}
 	_ = ev.SetUTF8(text)
+	if text != "" {
+		// Shift and option already did their work by typing text. Without this the
+		// kitty protocol reports ⇧; as "shift + ;" instead of ":".
+		_ = ev.SetConsumedMods(mods & (ghostty.ModShift | ghostty.ModAlt))
+	}
 	if unshifted != 0 {
 		_ = ev.SetUnshiftedCodepoint(unshifted)
 	}

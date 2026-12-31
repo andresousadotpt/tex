@@ -124,6 +124,7 @@ the program's current modes (application cursor keys, kitty keyboard protocol, e
   `"Semicolon"`, `"Quote"`, `"Backquote"`, `"Comma"`, `"Period"`, `"Slash"`).
 - `mods`: array of `"shift"`, `"ctrl"`, `"alt"`, `"super"`.
 - `text`: the characters the key produced with the current keyboard layout (may be empty).
+  Shift and option count as used up by typing `text`, so nvim gets ⇧; as `:` and not as "shift + ;".
 - `action`: `"press"` | `"repeat"` | `"release"`.
 
 If the daemon cannot encode a key it falls back to writing `text` as UTF-8.

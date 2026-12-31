@@ -98,3 +98,75 @@ func TestModifyOtherKeysFallbackParsing(t *testing.T) {
 		}
 	}
 }
+
+// Under the kitty protocol nvim uses, ⇧; must arrive as ":" and not as "shift + ;"
+// (CSI 59;2u), which nvim ignores. The same goes for characters typed with ⌥.
+func TestTypedTextIsSentAsText(t *testing.T) {
+	for mode, seq := range map[string]string{
+		"legacy": "", "modifyOtherKeys": "\x1b[>4;2m", "kitty 1": "\x1b[>1u", "kitty 3": "\x1b[>3u",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			term, err := ghostty.NewTerminal(ghostty.WithSize(80, 24))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer term.Close()
+			enc, err := ghostty.NewKeyEncoder()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer enc.Close()
+			p := &Pane{term: term, enc: enc}
+			term.VTWrite([]byte(seq))
+			for _, c := range []struct {
+				code string
+				mods []string
+				text string
+			}{
+				{"Semicolon", nil, ";"},
+				{"Semicolon", []string{"shift"}, ":"},
+				{"Digit1", []string{"shift"}, "!"},
+				{"Quote", []string{"shift"}, "\""},
+				{"Digit2", []string{"alt"}, "™"},
+				{"Digit8", []string{"shift", "alt"}, "°"},
+			} {
+				key, _ := ParseKey(c.code)
+				out := p.encodeLocked(key, ParseMods(c.mods), c.text, ghostty.KeyActionPress, unshiftedCodepoint(c.code))
+				if string(out) != c.text {
+					t.Errorf("%v %s = %q, want %q", c.mods, c.code, out, c.text)
+				}
+			}
+		})
+	}
+}
+
+// Shortcuts keep their modifiers under the kitty protocol: they type no text.
+func TestShortcutsKeepModifiersInKittyMode(t *testing.T) {
+	term, err := ghostty.NewTerminal(ghostty.WithSize(80, 24))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	enc, err := ghostty.NewKeyEncoder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	p := &Pane{term: term, enc: enc}
+	term.VTWrite([]byte("\x1b[>1u"))
+	for _, c := range []struct {
+		code string
+		mods []string
+		want string
+	}{
+		{"KeyA", []string{"ctrl", "shift"}, "\x1b[97;6u"},
+		{"Tab", []string{"shift"}, "\x1b[9;2u"},
+		{"Enter", []string{"shift"}, "\x1b[13;2u"},
+		{"ArrowUp", []string{"shift"}, "\x1b[1;2A"},
+	} {
+		key, _ := ParseKey(c.code)
+		if out := p.encodeLocked(key, ParseMods(c.mods), "", ghostty.KeyActionPress, unshiftedCodepoint(c.code)); string(out) != c.want {
+			t.Errorf("%v %s = %q, want %q", c.mods, c.code, out, c.want)
+		}
+	}
+}

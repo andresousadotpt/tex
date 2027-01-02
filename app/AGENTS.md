@@ -41,7 +41,7 @@ the root `AGENTS.md` and doesn't repeat it.
 | `Sources/TexApp/Updater.swift` | Sparkle 2 in-app updates (see "Updates (Sparkle)"). |
 | `Sources/TexApp/FullDiskAccess.swift`, `PermissionsOnboarding.swift` | Full Disk Access: status probe (opens, never reads, a TCC-protected file), first-run/revoked onboarding window (UserDefaults `onboarding.fda.v1`, `onboarding.fda.lastStatus`; never with `TEX_UI_DEMO`, in debug builds only with `TEX_FDA_ONBOARDING=1`), and the guided System Settings flow with the floating drag-Tex panel. Tests: `FullDiskAccessTests`. |
 | `scripts/bundle.sh` | Builds `build/Tex.app`: the app goes in `Contents/MacOS/Tex`, the CLI in `Contents/Helpers/tex`, Sparkle in `Contents/Frameworks/`. |
-| `scripts/codesign.sh` | Signs the bundle inside-out (Sparkle pieces, `Helpers/tex`, app), no `--deep`. `--runtime` adds hardened runtime + timestamp (Developer ID only). |
+| `scripts/codesign.sh` | Signs the bundle inside-out (Sparkle pieces, `Helpers/tex`, app), no `--deep`. `--runtime` adds hardened runtime + timestamp, and `packaging/tex.entitlements` on our own binaries (Developer ID only). |
 | `scripts/safe-run.sh` | **The only allowed way to launch the app.** |
 | `scripts/mock_texd.py` | Fake daemon for UI work (used by `safe-run.sh -m`). |
 | `scripts/make_icon.sh` | Regenerates `Resources/AppIcon.icns` from `assets/logo/tex-icon.svg`. |
@@ -88,8 +88,9 @@ the root `AGENTS.md` and doesn't repeat it.
   opens Sparkle's window; × hides it until next launch). With no window, Sparkle alerts as before.
   User-initiated checks always use Sparkle's window.
 - Signing: `CODESIGN_IDENTITY` (default `-`, ad-hoc) is passed to `scripts/codesign.sh`. Releases
-  use the self-signed "Tex Release Signing" identity without hardened runtime. Sparkle accepts an
-  update only if its signature matches the installed app's, so never change that identity.
+  use the self-signed "Tex Release Signing" identity without hardened runtime until Developer ID
+  signing is switched on (`docs/RELEASING.md`). Sparkle accepts an update if either the EdDSA key
+  or the signing identity still matches the installed app, so never change both in one release.
 - An update replaces Tex.app only; the running texd (and every shell) stays. When texd's version
   differs from `TexVersion`, the menu bar extra says so and offers "Restart texd…".
 

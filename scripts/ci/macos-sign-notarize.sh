@@ -36,11 +36,6 @@ p8="$SIGNING_WORKDIR/notary-key.p8"
 printf '%s' "$NOTARY_API_KEY_P8_BASE64" | base64 --decode > "$p8"
 notary_auth=(--key "$p8" --key-id "$NOTARY_API_KEY_ID" --issuer "$NOTARY_API_ISSUER_ID")
 
-sign() {
-  codesign --force --timestamp --options runtime \
-    --keychain "$TEX_KEYCHAIN" --sign "$TEX_SIGNING_IDENTITY" "$@"
-}
-
 notarize() {
   local file="$1" result status id
   result="$work/notary-$(basename "$file").plist"
@@ -76,7 +71,9 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$out_dir/$app_zip"
 # Bare Mach-O files can't hold a stapled ticket; Gatekeeper looks the ticket
 # up online. Notarizing still matters for quarantined downloads.
 tar -xzf "$in_dir/$cli_tgz" -C "$work/cli"
-sign "$work/cli/tex"
+codesign --force --timestamp --options runtime -i pt.andresousa.tex.cli \
+  --entitlements "$repo/packaging/tex.entitlements" \
+  --keychain "$TEX_KEYCHAIN" --sign "$TEX_SIGNING_IDENTITY" "$work/cli/tex"
 codesign --verify --strict --verbose=2 "$work/cli/tex"
 ditto -c -k "$work/cli/tex" "$work/notarize-cli.zip"
 notarize "$work/notarize-cli.zip"

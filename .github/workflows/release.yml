@@ -199,6 +199,28 @@ jobs:
     steps:
       # No harden-runner here on purpose: keep third-party code on the
       # runner to the minimum while signing secrets are in memory.
+      - name: Check that the Apple values are filled in
+        env:
+          # Booleans only; the values go to the steps that need them.
+          APPLE_DEVELOPER_ID_P12_BASE64: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_DEVELOPER_ID_P12_BASE64) }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_DEVELOPER_ID_P12_PASSWORD) }}
+          APPLE_NOTARY_API_KEY_P8_BASE64: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_NOTARY_API_KEY_P8_BASE64) }}
+          APPLE_NOTARY_API_KEY_ID: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_NOTARY_API_KEY_ID) }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_NOTARY_API_ISSUER_ID) }}
+          APPLE_TEAM_ID: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), vars.APPLE_TEAM_ID) }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in APPLE_DEVELOPER_ID_P12_BASE64 APPLE_DEVELOPER_ID_P12_PASSWORD \
+            APPLE_NOTARY_API_KEY_P8_BASE64 APPLE_NOTARY_API_KEY_ID APPLE_NOTARY_API_ISSUER_ID \
+            APPLE_TEAM_ID; do
+            if [[ "${!name}" != "true" ]]; then
+              echo "::error::$name is not filled in yet in the release-signing environment (docs/RELEASING.md)"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -332,7 +354,7 @@ jobs:
 
   homebrew:
     name: Update Homebrew cask
-    needs: [plan, publish]
+    needs: [plan, sign, publish]
     # always(): one of publish's upstream signing jobs is always skipped, and a skip
     # propagates down the `needs` chain unless the condition says otherwise.
     if: always() && needs.publish.result == 'success'
@@ -351,9 +373,10 @@ jobs:
           name: dist-signed
           path: dist
 
-      # Fine-grained token: Contents read/write on andresousadotpt/homebrew-tap only.
+      # Deploy key with write access on andresousadotpt/homebrew-tap, and nothing else.
       - name: Push Casks/tex.rb
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          NOTARIZED: ${{ needs.sign.result == 'success' }}
+          HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: scripts/ci/update-tap.sh "$VERSION" "dist/Tex-${VERSION}-macos-arm64.zip"

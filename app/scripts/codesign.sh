@@ -6,7 +6,10 @@
 #
 #   <identity>  "-" for ad-hoc (local/dev builds), or a keychain identity such as
 #               "Tex Release Signing" (self-signed release) or a Developer ID.
-#   --runtime   hardened runtime + secure timestamp (Developer ID / notarization path).
+#   --runtime   hardened runtime + secure timestamp (Developer ID / notarization path),
+#               with packaging/tex.entitlements on the app and Helpers/tex: hardened
+#               runtime otherwise stops commands in Tex's shells from controlling other
+#               apps (osascript), without even asking.
 #               Without it: no hardened runtime, no timestamp (ad-hoc and self-signed).
 #
 # Environment:
@@ -32,6 +35,11 @@ fi
 
 sign() { codesign "${opts[@]}" "$@"; }
 
+# Our own binaries only, never Sparkle's.
+own=()
+(( runtime )) && own+=(--entitlements "$(cd "$(dirname "$0")/../.." && pwd)/packaging/tex.entitlements")
+sign_own() { sign ${own[@]+"${own[@]}"} "$@"; }
+
 # Sparkle.framework: XPC services, Autoupdate, Updater.app, then the framework itself.
 # Downloader.xpc keeps its entitlements (network client); nothing else needs any.
 fw="$app/Contents/Frameworks/Sparkle.framework"
@@ -44,8 +52,8 @@ if [[ -d "$fw" ]]; then
   sign "$fw"
 fi
 
-# The bundled CLI/daemon, then the app. The app has no entitlements.
-[[ -f "$app/Contents/Helpers/tex" ]] && sign "$app/Contents/Helpers/tex"
-sign "$app"
+# The bundled CLI/daemon, then the app.
+[[ -f "$app/Contents/Helpers/tex" ]] && sign_own "$app/Contents/Helpers/tex"
+sign_own "$app"
 
 codesign --verify --strict --deep --verbose=2 "$app"

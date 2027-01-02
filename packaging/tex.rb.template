@@ -34,10 +34,12 @@ cask "tex" do
   ]
 
   caveats <<~EOS
+    {{#UNNOTARIZED}}
     Tex is not notarized by Apple yet. On first launch macOS blocks it:
       System Settings > Privacy & Security > "Open Anyway"
     After that, Tex updates itself (menu bar > Check for Updates…).
 
+    {{/UNNOTARIZED}}
     The `tex` CLI is linked into Homebrew's bin. If you use MacTeX, this
     shadows TeX's own `tex` command.
   EOS

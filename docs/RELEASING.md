@@ -49,9 +49,8 @@ against `SUPublicEDKey` in the installed app's Info.plist. After an update the o
 keeps running so shells survive; the menu bar offers *Restart texd…* to switch to the new
 daemon.
 
-Until the app is notarized, macOS blocks the **first** launch (System Settings → Privacy
-& Security → *Open Anyway*). Sparkle-installed updates don't ask again; `brew upgrade
---greedy` re-downloads with quarantine and may.
+Releases are notarized from 0.14.0 on. For earlier versions, macOS blocks the **first** launch
+(System Settings → Privacy & Security → *Open Anyway*).
 
 ## Secrets (environment `release`, deployable from `main` only)
 

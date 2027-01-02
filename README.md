@@ -55,10 +55,9 @@ tex attach ┴── ~/Library/Application Support/tex/tex.sock  (PROTOCOL.md)
 brew install --cask andresousadotpt/tap/tex
 ```
 
-Tex is not notarized, so macOS blocks its first launch. Open System Settings → Privacy &
-Security and click **Open Anyway** once. After that, Tex updates itself: menu bar → **Check
-for Updates…** (it also checks daily). An update replaces the app only; your running shells
-keep going in the old `texd` until you restart it from the menu bar.
+Tex is signed with an Apple Developer ID and notarized by Apple. It updates itself: menu bar →
+**Check for Updates…** (it also checks daily). An update replaces the app only; your running
+shells keep going in the old `texd` until you restart it from the menu bar.
 
 The cask also links the `tex` CLI into `/opt/homebrew/bin`. If you use MacTeX, that `tex`
 may shadow TeX's `tex` command, depending on the order of your `PATH`.

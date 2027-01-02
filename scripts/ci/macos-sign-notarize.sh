@@ -8,9 +8,9 @@
 #
 # Environment:
 #   SIGNING_WORKDIR, TEX_KEYCHAIN, TEX_SIGNING_IDENTITY  (from keychain setup)
-#   NOTARY_API_KEY_P8_BASE64  App Store Connect API key (.p8), base64
-#   NOTARY_API_KEY_ID         key id
-#   NOTARY_API_ISSUER_ID      issuer id (UUID)
+#   NOTARY_KEY_P8     App Store Connect API key: the .p8 text, or its base64
+#   NOTARY_KEY_ID     key id
+#   NOTARY_ISSUER_ID  issuer id (UUID)
 set -euo pipefail
 umask 077
 
@@ -23,7 +23,7 @@ in_dir="${2:?}"
 out_dir="${3:?}"
 
 : "${SIGNING_WORKDIR:?}" "${TEX_KEYCHAIN:?}" "${TEX_SIGNING_IDENTITY:?}"
-: "${NOTARY_API_KEY_P8_BASE64:?}" "${NOTARY_API_KEY_ID:?}" "${NOTARY_API_ISSUER_ID:?}"
+: "${NOTARY_KEY_P8:?}" "${NOTARY_KEY_ID:?}" "${NOTARY_ISSUER_ID:?}"
 
 app_zip="Tex-${version}-macos-arm64.zip"
 cli_tgz="tex-${version}-macos-arm64.tar.gz"
@@ -33,8 +33,12 @@ rm -rf "$work"
 mkdir -p "$work/app" "$work/cli" "$out_dir"
 
 p8="$SIGNING_WORKDIR/notary-key.p8"
-printf '%s' "$NOTARY_API_KEY_P8_BASE64" | base64 --decode > "$p8"
-notary_auth=(--key "$p8" --key-id "$NOTARY_API_KEY_ID" --issuer "$NOTARY_API_ISSUER_ID")
+if [[ "$NOTARY_KEY_P8" == *"BEGIN PRIVATE KEY"* ]]; then
+  printf '%s\n' "$NOTARY_KEY_P8" > "$p8"
+else
+  printf '%s' "$NOTARY_KEY_P8" | base64 --decode > "$p8"
+fi
+notary_auth=(--key "$p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
 
 notarize() {
   local file="$1" result status id

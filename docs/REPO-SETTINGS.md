@@ -117,26 +117,21 @@ gh api $R/rulesets/29954740 --jq '{name,target,enforcement,bypass_actors,conditi
 gh api $R/rulesets/29954741 --jq '{name,target,enforcement,bypass_actors,conditions,rules}' > release-tags.json
 ```
 
-## 6. Environment `release-signing`
+## 6. Environment `release`
 
 | Setting | Value | Why |
 |---|---|---|
-| Required reviewer | `andresousadotpt` (user id 62852511) | Every signing job waits for a manual approval. |
-| `prevent_self_review` | `false` | You're the only maintainer, so you have to be able to approve your own release run. |
-| `wait_timer` | 0 | |
-| Deployment policy | custom: branch `main` and tags `v*` | `release.yml` signs from `main`. Other branches and PRs can't use the environment. |
-| Secrets / variables | five `APPLE_*` secrets and the variable `APPLE_TEAM_ID`, all `PLACEHOLDER` until the Apple Developer Program membership is active | Replace the values, then set the repository variable `APPLE_SIGNING_ENABLED` (now `false`) to `true`. See `RELEASING.md`. |
+| Required reviewer | none | Releases run without a click. |
+| Deployment policy | custom: branch `main` only | Other branches, tags and PRs can't reach the release secrets. |
+| Secrets | see `RELEASING.md` | Signing, notarization, Sparkle and the Homebrew tap. |
+
+The repository variables `APPLE_TEAM_ID` and `APPLE_SIGNING_ENABLED` (`true`) turn on Developer ID signing.
 
 ```sh
 # check
-gh api $R/environments/release-signing --jq '{protection_rules,deployment_branch_policy}'
-gh api $R/environments/release-signing/deployment-branch-policies --jq '.branch_policies[]|{name,type}'
-# apply
-echo '{"wait_timer":0,"prevent_self_review":false,"reviewers":[{"type":"User","id":62852511}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' \
-  | gh api -X PUT $R/environments/release-signing --input -
-# only if a policy is missing (POST again creates a duplicate)
-gh api -X POST $R/environments/release-signing/deployment-branch-policies -f name=main -f type=branch
-gh api -X POST $R/environments/release-signing/deployment-branch-policies -f name='v*' -f type=tag
+gh api $R/environments/release --jq '{protection_rules,deployment_branch_policy}'
+gh api $R/environments/release/deployment-branch-policies --jq '.branch_policies[]|{name,type}'
+gh variable list -R andresousadotpt/tex
 ```
 
 ## Do after the first push
@@ -151,5 +146,5 @@ gh api -X POST $R/environments/release-signing/deployment-branch-policies -f nam
 4. **Default branch:** the API already reports `default_branch: main`. Confirm it after the first push:
    `gh api $R --jq .default_branch`. The `main protection` ruleset targets both `~DEFAULT_BRANCH` and `refs/heads/main`.
 5. **Dependabot:** after the first push, check that `.github/dependabot.yml` was parsed (Insights > Dependency graph > Dependabot). Security updates are already on.
-6. **Signing:** replace the `PLACEHOLDER` values in the `release-signing` environment (never at repo level), then set `APPLE_SIGNING_ENABLED=true`.
+6. **Signing:** keep the Apple secrets in the `release` environment, never at repo level.
 7. Optional: turn on immutable releases (`gh api -X PUT $R/immutable-releases`) once the release flow (draft first, then publish) is proven.

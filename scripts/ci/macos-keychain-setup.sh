@@ -2,10 +2,10 @@
 # Import the Developer ID Application certificate into a throwaway keychain.
 #
 # Inputs (environment, never arguments, so they don't show in `ps`):
-#   SIGNING_WORKDIR          private temp dir (default $RUNNER_TEMP/tex-signing)
-#   DEVELOPER_ID_P12_BASE64  base64 of the .p12 (certificate + private key)
-#   DEVELOPER_ID_P12_PASSWORD
-#   APPLE_TEAM_ID            10-char team id, used to pick the right identity
+#   SIGNING_WORKDIR        private temp dir (default $RUNNER_TEMP/tex-signing)
+#   SIGNING_CERT_P12       base64 of the .p12 (certificate + private key)
+#   SIGNING_CERT_PASSWORD  its export password
+#   APPLE_TEAM_ID          10-char team id, used to pick the right identity
 #
 # Outputs (to $GITHUB_ENV): TEX_KEYCHAIN, TEX_SIGNING_IDENTITY (SHA-1, masked).
 # Pair with macos-keychain-cleanup.sh in an always() step.
@@ -14,7 +14,7 @@ umask 077
 
 SIGNING_WORKDIR="${SIGNING_WORKDIR:-${RUNNER_TEMP:?}/tex-signing}"
 
-: "${SIGNING_WORKDIR:?}" "${DEVELOPER_ID_P12_BASE64:?}" "${DEVELOPER_ID_P12_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+: "${SIGNING_WORKDIR:?}" "${SIGNING_CERT_P12:?}" "${SIGNING_CERT_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
 : "${GITHUB_ENV:?must run on GitHub Actions}"
 
 if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
@@ -31,14 +31,14 @@ p12="$SIGNING_WORKDIR/developer-id.p12"
 kc_pass="$(openssl rand -base64 48 | tr -d '\n')"
 echo "::add-mask::$kc_pass"
 
-printf '%s' "$DEVELOPER_ID_P12_BASE64" | base64 --decode > "$p12"
+printf '%s' "$SIGNING_CERT_P12" | base64 --decode > "$p12"
 
 security create-keychain -p "$kc_pass" "$keychain"
 # Lock after 1 h of inactivity and on sleep; the job is far shorter.
 security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$kc_pass" "$keychain"
 
-security import "$p12" -k "$keychain" -f pkcs12 -P "$DEVELOPER_ID_P12_PASSWORD" \
+security import "$p12" -k "$keychain" -f pkcs12 -P "$SIGNING_CERT_PASSWORD" \
   -T /usr/bin/codesign -T /usr/bin/security >/dev/null
 rm -f "$p12"
 

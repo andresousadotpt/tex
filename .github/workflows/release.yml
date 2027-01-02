@@ -7,9 +7,8 @@ name: Release
 # andresousadotpt/homebrew-tap. See docs/RELEASING.md.
 #
 # Only `push` to main. No pull_request / workflow_run / workflow_dispatch, so release
-# credentials (the `release` and `release-signing` environments, contents:write,
-# attestation OIDC) are never reachable from untrusted code. Both environments only
-# accept deployments from main.
+# credentials (the `release` environment, contents:write, attestation OIDC) are never
+# reachable from untrusted code. The environment only accepts deployments from main.
 on:
   push:
     branches: [main]
@@ -183,44 +182,21 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # Developer ID signing + notarization. OFF until the repo variable
-  # APPLE_SIGNING_ENABLED is 'true'. Secrets live only in the protected
-  # `release-signing` environment (required reviewer, main only), so no
-  # other job or workflow can read them. See docs/RELEASING.md.
+  # Developer ID signing + notarization, on while the repo variable
+  # APPLE_SIGNING_ENABLED is 'true'. Secrets live only in the `release`
+  # environment (main only). See docs/RELEASING.md.
   sign:
     name: Sign and notarize (Developer ID)
     needs: [plan, build]
     if: vars.APPLE_SIGNING_ENABLED == 'true'
     runs-on: macos-26
     timeout-minutes: 90
-    environment: release-signing
+    environment: release
     permissions:
       contents: read
     steps:
       # No harden-runner here on purpose: keep third-party code on the
       # runner to the minimum while signing secrets are in memory.
-      - name: Check that the Apple values are filled in
-        env:
-          # Booleans only; the values go to the steps that need them.
-          APPLE_DEVELOPER_ID_P12_BASE64: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_DEVELOPER_ID_P12_BASE64) }}
-          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_DEVELOPER_ID_P12_PASSWORD) }}
-          APPLE_NOTARY_API_KEY_P8_BASE64: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_NOTARY_API_KEY_P8_BASE64) }}
-          APPLE_NOTARY_API_KEY_ID: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_NOTARY_API_KEY_ID) }}
-          APPLE_NOTARY_API_ISSUER_ID: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), secrets.APPLE_NOTARY_API_ISSUER_ID) }}
-          APPLE_TEAM_ID: ${{ !contains(fromJSON('["", "PLACEHOLDER"]'), vars.APPLE_TEAM_ID) }}
-        run: |
-          set -euo pipefail
-          missing=0
-          for name in APPLE_DEVELOPER_ID_P12_BASE64 APPLE_DEVELOPER_ID_P12_PASSWORD \
-            APPLE_NOTARY_API_KEY_P8_BASE64 APPLE_NOTARY_API_KEY_ID APPLE_NOTARY_API_ISSUER_ID \
-            APPLE_TEAM_ID; do
-            if [[ "${!name}" != "true" ]]; then
-              echo "::error::$name is not filled in yet in the release-signing environment (docs/RELEASING.md)"
-              missing=1
-            fi
-          done
-          exit "$missing"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -232,17 +208,17 @@ jobs:
 
       - name: Import signing certificate
         env:
-          DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
-          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          SIGNING_CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: scripts/ci/macos-keychain-setup.sh
 
       - name: Sign, notarize, staple
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-          NOTARY_API_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_API_KEY_P8_BASE64 }}
-          NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
-          NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: scripts/ci/macos-sign-notarize.sh "$VERSION" "$RUNNER_TEMP/dist-unsigned" dist
 
       - name: Clean up keychain and temp files
@@ -256,14 +232,60 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  publish:
-    name: GitHub Release + appcast
+  # Runs the signed artifacts before anyone can download them: hardened runtime can break
+  # a build that passed its tests unsigned. No secrets here.
+  smoke:
+    name: Run the signed build
     needs: [plan, self-sign, sign]
     # Exactly one signing job runs; the other is skipped.
     if: >-
       always() && needs.plan.outputs.release == 'true' &&
       ((needs.self-sign.result == 'success' && needs.sign.result == 'skipped') ||
        (needs.sign.result == 'success' && needs.self-sign.result == 'skipped'))
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-signed
+          path: dist
+
+      - name: Unpack where the scripts expect a build
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          ditto -x -k "dist/Tex-${VERSION}-macos-arm64.zip" build
+          tar -xzf "dist/tex-${VERSION}-macos-arm64.tar.gz" -C build
+
+      - name: Daemon end to end (bundled and standalone CLI)
+        run: |
+          set -euo pipefail
+          TEX_BIN="$PWD/build/Tex.app/Contents/Helpers/tex" scripts/dev/e2e.sh
+          scripts/dev/e2e.sh
+
+      - name: App launches and stays up
+        run: |
+          set -euo pipefail
+          app/scripts/safe-run.sh -t 10 | tee "$RUNNER_TEMP/run.log"
+          if grep -q 'app exited early' "$RUNNER_TEMP/run.log"; then exit 1; fi
+
+  publish:
+    name: GitHub Release + appcast
+    needs: [plan, sign, smoke]
+    # always(): one signing job is always skipped, which would skip this one too.
+    if: always() && needs.smoke.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release

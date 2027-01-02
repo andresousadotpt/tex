@@ -88,8 +88,8 @@ the root `AGENTS.md` and doesn't repeat it.
   opens Sparkle's window; × hides it until next launch). With no window, Sparkle alerts as before.
   User-initiated checks always use Sparkle's window.
 - Signing: `CODESIGN_IDENTITY` (default `-`, ad-hoc) is passed to `scripts/codesign.sh`. Releases
-  use the self-signed "Tex Release Signing" identity without hardened runtime until Developer ID
-  signing is switched on (`docs/RELEASING.md`). Sparkle accepts an update if either the EdDSA key
+  use the Developer ID identity with hardened runtime and are notarized (`docs/RELEASING.md`);
+  up to 0.13.6 they used the self-signed "Tex Release Signing". Sparkle accepts an update if either the EdDSA key
   or the signing identity still matches the installed app, so never change both in one release.
 - An update replaces Tex.app only; the running texd (and every shell) stays. When texd's version
   differs from `TexVersion`, the menu bar extra says so and offers "Restart texd…".

@@ -21,16 +21,16 @@ No tag yet → the first release is `0.1.0`. Runs are serialised (`concurrency: 
    `swift test`, then `scripts/ci/package.sh`:
    - `Tex-X.Y.Z-macos-arm64.zip`: the app bundle (Sparkle embedded)
    - `tex-X.Y.Z-macos-arm64.tar.gz`: the standalone CLI
-3. **self-sign** (environment `release`): signs both with the stable self-signed identity
-   **Tex Release Signing** via `app/scripts/codesign.sh`. Gatekeeper doesn't trust it,
-   but it stays the same across releases, so macOS privacy grants and Sparkle's
-   code-signature check carry over between updates.
-   Replaced by **sign** (Developer ID + notarization, environment `release-signing`)
-   once `APPLE_SIGNING_ENABLED` is `true`; see below.
-4. **publish** (environment `release`): EdDSA-signed Sparkle `appcast.xml`
+3. **sign** (environment `release`): signs both with the Developer ID certificate and hardened
+   runtime, has Apple notarize them and staples the ticket to the app. While the repository
+   variable `APPLE_SIGNING_ENABLED` isn't `true`, **self-sign** runs instead and uses the
+   self-signed identity **Tex Release Signing**, which Gatekeeper doesn't trust.
+4. **smoke** (macos-26, no secrets): runs the signed daemon end to end and launches the signed
+   app. Nothing is published if this fails.
+5. **publish** (environment `release`): EdDSA-signed Sparkle `appcast.xml`
    (`scripts/ci/appcast.sh`), `SHA256SUMS`, SLSA provenance attestations, then creates the
    tag and a published, *latest* GitHub Release.
-5. **homebrew** (environment `release`): writes `Casks/tex.rb` from
+6. **homebrew** (environment `release`): writes `Casks/tex.rb` from
    `packaging/tex.rb.template` and pushes it to
    [andresousadotpt/homebrew-tap](https://github.com/andresousadotpt/homebrew-tap)
    (`scripts/ci/update-tap.sh`).
@@ -58,7 +58,9 @@ Until the app is notarized, macOS blocks the **first** launch (System Settings �
 | Secret | What | If lost or leaked |
 |---|---|---|
 | `SPARKLE_ED_PRIVATE_KEY` | Ed25519 key (PEM) that signs the appcast. Public half: `SUPublicEDKey` in `app/scripts/bundle.sh`. Backup in the owner's login keychain ("tex release: Sparkle EdDSA private key (PEM)"). | **Critical.** Anyone holding it can push updates to every install (if they can also host them). Lost: installed apps can't verify new updates until users reinstall. Rotate: ship a release signed with the *same* code-signing identity and a new `SUPublicEDKey` (Sparkle allows changing one of key/identity at a time). |
-| `TEX_SIGNING_P12_BASE64`, `TEX_SIGNING_P12_PASSWORD` | Self-signed "Tex Release Signing" identity (10 years). | Regenerate (`openssl req -x509 … extendedKeyUsage=codeSigning`); with the EdDSA key unchanged, Sparkle accepts the identity change. Users may need to re-grant privacy permissions once. |
+| `SIGNING_CERT_P12`, `SIGNING_CERT_PASSWORD` | Developer ID Application certificate with its private key (`.p12`, base64) and the export password. | [Rotating credentials](#rotating-credentials) |
+| `NOTARY_KEY_P8`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` | App Store Connect API key for notarization: the `.p8` text (or its base64), Key ID and Issuer ID. | [Rotating credentials](#rotating-credentials) |
+| `TEX_SIGNING_P12_BASE64`, `TEX_SIGNING_P12_PASSWORD` | Only used by **self-sign**. Self-signed "Tex Release Signing" identity (10 years). | Regenerate (`openssl req -x509 … extendedKeyUsage=codeSigning`); with the EdDSA key unchanged, Sparkle accepts the identity change. Users may need to re-grant privacy permissions once. |
 | `HOMEBREW_TAP_DEPLOY_KEY` | Private half of an SSH deploy key with write access on `andresousadotpt/homebrew-tap` only ("tex release workflow (release environment)" in the tap's *Settings → Deploy keys*). It doesn't expire. | Replace it, see [Rotating credentials](#rotating-credentials). Without it only the *homebrew* job fails; re-run that job after updating the secret. |
 
 The `release tags` ruleset blocks deleting and force-moving `v*` tags (admins can bypass).
@@ -81,12 +83,10 @@ shasum -a 256 -c SHA256SUMS
 
 ---
 
-## Turning on Developer ID signing and notarization
+## Developer ID signing and notarization
 
-Everything is in place except the values. Once the Apple Developer Program membership is
-active, get the certificate (step 1) and the API key (step 2), replace the placeholders
-(step 3) and switch it on (step 4). You need the **Account Holder** role to create a
-Developer ID certificate.
+How the credentials were made, for when they have to be replaced. You need the **Account
+Holder** role to create a Developer ID certificate.
 
 ### 1. Developer ID Application certificate (.p12)
 
@@ -115,45 +115,28 @@ The workflow uses an API key, not an Apple ID or app-specific password.
 3. Download the `.p8`. **It can be downloaded only once.** Note the **Key ID** and the
    **Issuer ID** shown above the list.
 
-### 3. Fill in the `release-signing` environment
+### 3. Store them in the `release` environment
 
-The environment exists, accepts deployments from `main`, and waits for your approval on
-every signing run. These values are already there, each set to `PLACEHOLDER`. Replace them
-in GitHub → **Settings → Environments → release-signing**, or from a terminal. Piping from
-files keeps them off the clipboard and out of your shell history:
-
-| Name | Kind | Value |
-|---|---|---|
-| `APPLE_DEVELOPER_ID_P12_BASE64` | secret | the `.p12` from step 1, base64 |
-| `APPLE_DEVELOPER_ID_P12_PASSWORD` | secret | its export password |
-| `APPLE_NOTARY_API_KEY_P8_BASE64` | secret | the `.p8` from step 2, base64 |
-| `APPLE_NOTARY_API_KEY_ID` | secret | Key ID |
-| `APPLE_NOTARY_API_ISSUER_ID` | secret | Issuer ID (UUID) |
-| `APPLE_TEAM_ID` | variable | Team ID, 10 characters |
+The secret names are the same as in the `macmouse` and `tako` repositories. Piping from files
+keeps the values off the clipboard and out of your shell history:
 
 ```sh
-R=andresousadotpt/tex E=release-signing
-base64 -i DeveloperIDApplication.p12   | gh secret set APPLE_DEVELOPER_ID_P12_BASE64   -R $R --env $E
-gh secret set APPLE_DEVELOPER_ID_P12_PASSWORD -R $R --env $E          # prompts, no echo
-base64 -i AuthKey_XXXXXXXXXX.p8         | gh secret set APPLE_NOTARY_API_KEY_P8_BASE64 -R $R --env $E
-gh secret set APPLE_NOTARY_API_KEY_ID    -R $R --env $E                # e.g. XXXXXXXXXX
-gh secret set APPLE_NOTARY_API_ISSUER_ID -R $R --env $E                # UUID
-gh variable set APPLE_TEAM_ID -R $R --env $E --body "ABCDE12345"       # not secret
+R=andresousadotpt/tex E=release
+base64 -i DeveloperIDApplication.p12 | gh secret set SIGNING_CERT_P12 -R $R --env $E
+gh secret set SIGNING_CERT_PASSWORD -R $R --env $E      # prompts, no echo
+gh secret set NOTARY_KEY_P8 -R $R --env $E < AuthKey_XXXXXXXXXX.p8
+gh secret set NOTARY_KEY_ID -R $R --env $E              # e.g. XXXXXXXXXX
+gh secret set NOTARY_ISSUER_ID -R $R --env $E           # UUID
+gh variable set APPLE_TEAM_ID -R $R --body 5XDP484G86   # not secret, repository variable
 ```
 
 Then delete the local `.p12` export and the `.p8`, or move them into your password
 manager as attachments. The certificate and key stay in your login keychain for local
 signing.
 
-### 4. Switch it on
+### 4. What the sign job does
 
-```sh
-gh variable set APPLE_SIGNING_ENABLED -R andresousadotpt/tex --body true
-```
-
-It's a repository variable (*Settings → Secrets and variables → Actions → Variables*), now
-`false`. The next release runs **sign** instead of **self-sign**. It waits for your
-approval, fails at once if a value is still a placeholder, then:
+It runs while the repository variable `APPLE_SIGNING_ENABLED` is `true`:
 
 1. imports the `.p12` into a temporary keychain with a random, masked password
    (`scripts/ci/macos-keychain-setup.sh`);
@@ -168,20 +151,15 @@ approval, fails at once if a value is still a placeholder, then:
 5. in an `always()` step, deletes the keychain and every temp file, even after a failure
    (`scripts/ci/macos-keychain-cleanup.sh`).
 
-Before the first signed release, check locally that the app still works under hardened
-runtime. Sign it yourself with `app/scripts/codesign.sh build/Tex.app <identity> --runtime` and run it.
-Check that `osascript -e 'tell application "Finder" to get name of startup disk'` in a Tex
-shell asks for permission and then works: under hardened runtime that needs the Apple
-Events entitlement, the only one in `packaging/tex.entitlements`. Add others only if
-something breaks.
+Under hardened runtime, commands in Tex's shells can control other apps (`osascript`) only
+because of the Apple Events entitlement in `packaging/tex.entitlements`. Add others only if
+something breaks. To try a build locally, sign it with
+`app/scripts/codesign.sh build/Tex.app <identity> --runtime`.
 
-The release notes and the cask drop their "not notarized" text by themselves. Update by
-hand: the *Install* section of `README.md`, *How users install and update* above, and the
-tap's `README.md`.
-
-Installed copies update to the Developer ID build through Sparkle, because the EdDSA key
-stays the same. Don't change `SUPublicEDKey` in that release. macOS may ask users for their
-privacy permissions (such as Full Disk Access) once more, because the identity changed.
+Releases up to 0.13.6 were self-signed. Those copies update to the Developer ID build through
+Sparkle because the EdDSA key stays the same, so never change `SUPublicEDKey` in the same
+release as the signing identity. macOS may ask for privacy permissions (such as Full Disk
+Access) once more after that update.
 
 To switch signing off again, set `APPLE_SIGNING_ENABLED` to `false` or delete it.
 
@@ -189,8 +167,8 @@ To switch signing off again, set `APPLE_SIGNING_ENABLED` to `false` or delete it
 
 | What | When | How |
 |---|---|---|
-| API key (`.p8`) | Yearly, when someone leaves, or if you suspect a leak | Generate a new key (step 2), update the three `APPLE_NOTARY_*` secrets, then **revoke** the old key in App Store Connect. Revoking has no effect on builds that were already notarized. |
-| Developer ID cert | Before it expires (5 years) or if you suspect a leak | Create a new cert (step 1), update both `APPLE_DEVELOPER_ID_P12_*` secrets. On expiry, signed builds keep working because they carry a timestamp. **Revoke the old cert only if it was compromised**: revocation can stop previously signed builds from launching. Contact Apple Developer Support to choose the effective revocation date. |
+| API key (`.p8`) | Yearly, when someone leaves, or if you suspect a leak | Generate a new key (step 2), update the three `NOTARY_*` secrets, then **revoke** the old key in App Store Connect. Revoking has no effect on builds that were already notarized. |
+| Developer ID cert | Before it expires (5 years) or if you suspect a leak | Create a new cert (step 1), update both `SIGNING_CERT_*` secrets. On expiry, signed builds keep working because they carry a timestamp. **Revoke the old cert only if it was compromised**: revocation can stop previously signed builds from launching. Contact Apple Developer Support to choose the effective revocation date. |
 | `.p12` password | With the cert | It's part of the same export. |
 | Homebrew tap deploy key | If you suspect a leak | Run the commands below, then delete the old key in the tap's *Settings → Deploy keys*. |
 
@@ -210,8 +188,7 @@ the value and re-run the failed job.
 
 - **Malicious PRs or forks** must not reach signing material. Release runs only on
   pushes to `main`, never on `pull_request`, `pull_request_target` or `workflow_run`. The
-  Apple secrets sit in an environment that PR branches can't use and that needs your
-  approval. Fork PR workflows need approval, and the default `GITHUB_TOKEN` is read-only.
+  secrets sit in an environment that only `main` can use. Fork PR workflows need approval, and the default `GITHUB_TOKEN` is read-only.
 - **Cache poisoning**: a PR can write caches that a later run restores. The release jobs
   restore no caches. Toolchains are pinned: Zig by SHA-256, Go by `go.mod` and the checksum
   database, actions by commit SHA.

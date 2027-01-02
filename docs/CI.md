@@ -4,7 +4,7 @@
 |---|---|---|
 | `ci.yml` | push to `main`, every PR | Detects changes. Lints workflows (actionlint, zizmor). On macos-26 with Xcode 26.6 (Swift 6.3.3): builds the daemon and runs `go vet`, `go test -race` and `govulncheck`. Builds `Tex.app` and uploads it as a 3-day artifact. |
 | `codeql.yml` | push to `main`, PRs, weekly | CodeQL for Go (manual build, cgo), Swift (manual `swift build`, macOS) and the workflows themselves (`actions`). |
-| `release.yml` | push to `main` | Releases when the commits call for one: clean build without caches, signing (notarization once switched on), checksums, attestations, GitHub Release, Homebrew cask. See `RELEASING.md`. |
+| `release.yml` | push to `main` | Releases when the commits call for one: clean build without caches, Developer ID signing and notarization, a run of the signed build, checksums, attestations, GitHub Release, Homebrew cask. See `RELEASING.md`. |
 
 **Required check:** `CI OK` (the `ci-ok` job). It always reports, even when a docs-only
 change skips the macOS build, so the branch ruleset can require it.
